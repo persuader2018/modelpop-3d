@@ -79,7 +79,7 @@ export function HomeGallery() {
       <header className="animate-fade-up flex items-center justify-between gap-2 pb-4">
         <div className="flex items-center gap-2.5">
           <img
-            src="/assets/app-icon-512.png"
+            src="/assets/app-icon-512.jpg"
             alt="Icono ModelPop 3D"
             className="animate-float-soft h-10 w-10 rounded-xl border-2 border-[#18181B] object-cover shadow-[0_2px_0_#18181B]"
           />
@@ -114,7 +114,7 @@ export function HomeGallery() {
       <section className="tactile-card animate-fade-up overflow-hidden rounded-2xl">
         <div className="relative aspect-[16/9] w-full overflow-hidden border-b-2 border-[#18181B] bg-[#F3F0E8]">
           <img
-            src="/assets/hero-workshop.png"
+            src="/assets/hero-workshop.jpg"
             alt="Taller creativo ModelPop 3D"
             className="h-full w-full object-cover"
           />

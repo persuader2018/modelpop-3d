@@ -689,7 +689,7 @@ export function ScanStudio() {
       <section className="mt-4 overflow-hidden rounded-2xl border-2 border-[#18181B] bg-[#FDFBF7] p-3">
         <div className="flex items-center gap-3">
           <img
-            src="/assets/scan-guide.png"
+            src="/assets/scan-guide.jpg"
             alt="Guía visual de escaneo 360"
             className="h-14 w-20 shrink-0 rounded-lg border border-[#18181B] object-cover"
           />

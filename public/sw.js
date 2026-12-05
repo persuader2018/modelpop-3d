@@ -2,9 +2,9 @@ const CACHE_NAME = "modelpop-3d-v1";
 const STATIC_ASSETS = [
   "/",
   "/manifest.json",
-  "/assets/app-icon-512.png",
-  "/assets/hero-workshop.png",
-  "/assets/scan-guide.png"
+  "/assets/app-icon-512.jpg",
+  "/assets/hero-workshop.jpg",
+  "/assets/scan-guide.jpg"
 ];
 
 self.addEventListener("install", (event) => {

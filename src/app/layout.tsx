@@ -32,8 +32,8 @@ export const metadata: Metadata = {
     title: "ModelPop 3D",
   },
   icons: {
-    icon: "/assets/app-icon-512.png",
-    apple: "/assets/app-icon-512.png",
+    icon: "/assets/app-icon-512.jpg",
+    apple: "/assets/app-icon-512.jpg",
   },
 };
 
