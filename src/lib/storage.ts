@@ -1,10 +1,21 @@
 import { del, get, keys, set } from "idb-keyval";
-import { DEFAULT_EDITOR_PARAMS, type ModelProject } from "@/types/project";
+import {
+  DEFAULT_EDITOR_PARAMS,
+  normalizeEditorParams,
+  type ModelProject,
+} from "@/types/project";
 
 const PROJECT_PREFIX = "modelpop_project_";
 
 function projectKey(id: string): string {
   return `${PROJECT_PREFIX}${id}`;
+}
+
+function normalizeProject(project: ModelProject): ModelProject {
+  return {
+    ...project,
+    editorParams: normalizeEditorParams(project.editorParams),
+  };
 }
 
 export async function listProjects(): Promise<ModelProject[]> {
@@ -16,18 +27,19 @@ export async function listProjects(): Promise<ModelProject[]> {
   const items = await Promise.all(projectKeys.map((k) => get<ModelProject>(k)));
   return items
     .filter((item): item is ModelProject => Boolean(item))
+    .map(normalizeProject)
     .sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
 export async function getProject(id: string): Promise<ModelProject | null> {
   if (typeof window === "undefined") return null;
   const project = await get<ModelProject>(projectKey(id));
-  return project ?? null;
+  return project ? normalizeProject(project) : null;
 }
 
 export async function saveProject(project: ModelProject): Promise<ModelProject> {
   const updated: ModelProject = {
-    ...project,
+    ...normalizeProject(project),
     updatedAt: Date.now(),
   };
   await set(projectKey(updated.id), updated);
@@ -41,7 +53,7 @@ export async function deleteProject(id: string): Promise<void> {
 export async function duplicateProject(project: ModelProject): Promise<ModelProject> {
   const now = Date.now();
   const copy: ModelProject = {
-    ...project,
+    ...normalizeProject(project),
     id: `proj-${now}`,
     name: `${project.name} (Copia)`,
     createdAt: now,

@@ -1,0 +1,225 @@
+import { NextResponse } from "next/server";
+import {
+  GEMINI_VISION_MODEL,
+  getGeminiClient,
+  parseGeminiJson,
+} from "@/lib/gemini";
+import {
+  FILAMENT_SWATCHES,
+  type BambuPrinterModel,
+  type EditorParams,
+  type PlinthShape,
+  type ScanCategory,
+} from "@/types/project";
+
+interface EditAiRequest {
+  instruction?: string;
+  currentParams?: EditorParams;
+  projectName?: string;
+  category?: ScanCategory;
+}
+
+function clamp(val: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, val));
+}
+
+function sanitizePatch(raw: Record<string, unknown>): Partial<EditorParams> {
+  const patch: Partial<EditorParams> = {};
+
+  if (typeof raw.clipBottomPct === "number") patch.clipBottomPct = clamp(Math.round(raw.clipBottomPct), 0, 45);
+  if (typeof raw.clipTopPct === "number") patch.clipTopPct = clamp(Math.round(raw.clipTopPct), 0, 40);
+  if (typeof raw.clipLeftPct === "number") patch.clipLeftPct = clamp(Math.round(raw.clipLeftPct), 0, 35);
+  if (typeof raw.clipRightPct === "number") patch.clipRightPct = clamp(Math.round(raw.clipRightPct), 0, 35);
+  if (typeof raw.clipBackPct === "number") patch.clipBackPct = clamp(Math.round(raw.clipBackPct), 0, 75);
+
+  if (typeof raw.rotXDeg === "number") patch.rotXDeg = clamp(Math.round(raw.rotXDeg), -180, 180);
+  if (typeof raw.rotYDeg === "number") patch.rotYDeg = clamp(Math.round(raw.rotYDeg), -180, 180);
+  if (typeof raw.rotZDeg === "number") patch.rotZDeg = clamp(Math.round(raw.rotZDeg), -180, 180);
+
+  if (typeof raw.posXMm === "number") patch.posXMm = clamp(Math.round(raw.posXMm), -80, 80);
+  if (typeof raw.posYMm === "number") patch.posYMm = clamp(Math.round(raw.posYMm), 0, 40);
+  if (typeof raw.posZMm === "number") patch.posZMm = clamp(Math.round(raw.posZMm), -80, 80);
+
+  if (typeof raw.targetHeightMm === "number") patch.targetHeightMm = clamp(Math.round(raw.targetHeightMm), 40, 240);
+  if (typeof raw.depthScaleMm === "number") patch.depthScaleMm = clamp(Math.round(raw.depthScaleMm), 10, 42);
+  if (typeof raw.detailBoost === "number") patch.detailBoost = clamp(Number(raw.detailBoost.toFixed(2)), 0.6, 1.6);
+  if (typeof raw.smoothingPasses === "number") patch.smoothingPasses = clamp(Math.round(raw.smoothingPasses), 0, 6);
+  if (typeof raw.plinthHeightMm === "number") patch.plinthHeightMm = clamp(Math.round(raw.plinthHeightMm), 4, 24);
+  if (typeof raw.invertedRelief === "boolean") patch.invertedRelief = raw.invertedRelief;
+
+  const validPlinths = new Set(["none", "circle", "square", "beveled"]);
+  if (typeof raw.plinthShape === "string" && validPlinths.has(raw.plinthShape)) {
+    patch.plinthShape = raw.plinthShape as PlinthShape;
+  }
+
+  const validPrinters = new Set(["A1_MINI", "A1", "P1S", "X1C", "H2D"]);
+  if (typeof raw.printerModel === "string" && validPrinters.has(raw.printerModel)) {
+    patch.printerModel = raw.printerModel as BambuPrinterModel;
+  }
+
+  if (typeof raw.baseColor === "string" && /^#[0-9a-fA-F]{6}$/.test(raw.baseColor)) {
+    patch.baseColor = raw.baseColor.toUpperCase();
+  }
+  if (typeof raw.accentColor === "string" && /^#[0-9a-fA-F]{6}$/.test(raw.accentColor)) {
+    patch.accentColor = raw.accentColor.toUpperCase();
+  }
+
+  return patch;
+}
+
+function keywordFallbackEdit(instruction: string, current: EditorParams): {
+  patch: Partial<EditorParams>;
+  explanation: string;
+} {
+  const txt = instruction.toLowerCase();
+  const patch: Partial<EditorParams> = {};
+  const notes: string[] = [];
+
+  if (txt.includes("suav")) {
+    patch.smoothingPasses = clamp((current.smoothingPasses || 2) + 2, 1, 6);
+    notes.push("suavizado aumentado");
+  }
+  if (txt.includes("detall") || txt.includes("relieve") || txt.includes("profund")) {
+    patch.depthScaleMm = clamp((current.depthScaleMm || 22) + 6, 10, 42);
+    patch.detailBoost = 1.3;
+    notes.push("relieve y detalle reforzados");
+  }
+  if (txt.includes("aplan") || txt.includes("base") || txt.includes("recort")) {
+    patch.clipBottomPct = 12;
+    patch.posYMm = 0;
+    notes.push("base inferior recortada y apoyada");
+  }
+  if (txt.includes("centr")) {
+    patch.posXMm = 0;
+    patch.posYMm = 0;
+    patch.posZMm = 0;
+    notes.push("pieza centrada en la cama");
+  }
+  if (txt.includes("gira") || txt.includes("rot")) {
+    patch.rotYDeg = ((current.rotYDeg || 0) + 45) % 180;
+    notes.push("modelo girado");
+  }
+  if (txt.includes("peana") || txt.includes("bisel")) {
+    patch.plinthShape = txt.includes("cuadr") ? "square" : txt.includes("sin") ? "none" : "beveled";
+    notes.push("peana ajustada");
+  }
+  if (txt.includes("a1 mini") || txt.includes("peque")) {
+    patch.printerModel = "A1_MINI";
+    patch.targetHeightMm = 110;
+    notes.push("ajustado a Bambu A1 mini");
+  }
+  for (const sw of FILAMENT_SWATCHES) {
+    if (txt.includes(sw.name.toLowerCase().split(" ")[0])) {
+      patch.baseColor = sw.hex;
+      notes.push(`color ${sw.name}`);
+      break;
+    }
+  }
+
+  if (Object.keys(patch).length === 0) {
+    patch.smoothingPasses = 3;
+    patch.clipBottomPct = 10;
+    patch.posXMm = 0;
+    patch.posZMm = 0;
+    notes.push("suavizado equilibrado, base recortada y centrado");
+  }
+
+  return {
+    patch,
+    explanation: `Ajustes aplicados: ${notes.join(", ")}.`,
+  };
+}
+
+export async function POST(request: Request) {
+  try {
+    const body = (await request.json()) as EditAiRequest;
+    const instruction = (body.instruction || "").trim();
+    const currentParams = body.currentParams;
+
+    if (!instruction || !currentParams) {
+      return NextResponse.json(
+        { error: "Escribe qué quieres mejorar o editar en tu modelo." },
+        { status: 400 }
+      );
+    }
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      const fb = keywordFallbackEdit(instruction, currentParams);
+      return NextResponse.json({ ...fb, source: "fallback" });
+    }
+
+    const paletteStr = FILAMENT_SWATCHES.map((s) => `${s.name}: ${s.hex}`).join(", ");
+    const prompt = `Eres el asistente de edición 3D de ModelPop 3D. Habla siempre en español de España, claro y sin tecnicismos.
+El usuario está editando un modelo 3D llamado "${body.projectName || "Pieza"}" (categoría: ${body.category || "object"}).
+
+Parámetros actuales JSON:
+${JSON.stringify(currentParams)}
+
+Colores disponibles de filamento: ${paletteStr}
+Impresoras válidas: "A1_MINI", "A1", "P1S", "X1C", "H2D"
+Peanas válidas: "none", "circle", "square", "beveled"
+
+Instrucción del usuario: "${instruction}"
+
+Devuelve ÚNICAMENTE un JSON válido con las claves que deban cambiar dentro de "patch" (solo las necesarias) y una explicación corta en español:
+{
+  "patch": {
+    "clipBottomPct": 0..45,
+    "clipTopPct": 0..40,
+    "clipLeftPct": 0..35,
+    "clipRightPct": 0..35,
+    "clipBackPct": 0..75,
+    "rotXDeg": -180..180,
+    "rotYDeg": -180..180,
+    "rotZDeg": -180..180,
+    "posXMm": -80..80,
+    "posYMm": 0..40,
+    "posZMm": -80..80,
+    "targetHeightMm": 40..240,
+    "depthScaleMm": 10..42,
+    "detailBoost": 0.6..1.6,
+    "smoothingPasses": 0..6,
+    "plinthShape": "none|circle|square|beveled",
+    "plinthHeightMm": 4..24,
+    "baseColor": "#HEX",
+    "accentColor": "#HEX",
+    "printerModel": "A1_MINI|A1|P1S|X1C|H2D",
+    "invertedRelief": false
+  },
+  "explanation": "Explicación breve y amigable de 1 frase con lo que se ha modificado."
+}`;
+
+    const response = await ai.models.generateContent({
+      model: GEMINI_VISION_MODEL,
+      contents: [{ role: "user", parts: [{ text: prompt }] }],
+      config: {
+        temperature: 0.2,
+        responseMimeType: "application/json",
+      },
+    });
+
+    const parsed = parseGeminiJson<{
+      patch?: Record<string, unknown>;
+      explanation?: string;
+    }>(response.text || "");
+
+    if (!parsed || !parsed.patch) {
+      const fb = keywordFallbackEdit(instruction, currentParams);
+      return NextResponse.json({ ...fb, source: "fallback" });
+    }
+
+    const cleanPatch = sanitizePatch(parsed.patch);
+    return NextResponse.json({
+      patch: cleanPatch,
+      explanation:
+        parsed.explanation || "Cambios aplicados al modelo 3D según tu indicación.",
+      source: "gemini",
+    });
+  } catch {
+    return NextResponse.json(
+      { error: "No se pudo aplicar la edición IA ahora mismo." },
+      { status: 500 }
+    );
+  }
+}

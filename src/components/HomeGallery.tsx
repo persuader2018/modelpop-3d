@@ -76,12 +76,12 @@ export function HomeGallery() {
   return (
     <div className="flex flex-1 flex-col px-4 pb-10 pt-4">
       {/* Studio Top Bar */}
-      <header className="flex items-center justify-between gap-2 pb-4">
+      <header className="animate-fade-up flex items-center justify-between gap-2 pb-4">
         <div className="flex items-center gap-2.5">
           <img
             src="/assets/app-icon-512.png"
             alt="Icono ModelPop 3D"
-            className="h-10 w-10 rounded-xl border-2 border-[#18181B] object-cover shadow-[0_2px_0_#18181B]"
+            className="animate-float-soft h-10 w-10 rounded-xl border-2 border-[#18181B] object-cover shadow-[0_2px_0_#18181B]"
           />
           <div>
             <h1 className="font-[family-name:var(--font-space-grotesk)] text-lg font-bold leading-none tracking-tight">
@@ -111,25 +111,26 @@ export function HomeGallery() {
       </header>
 
       {/* Hero Workshop Card */}
-      <section className="tactile-card overflow-hidden rounded-2xl">
-        <div className="relative aspect-[16/9] w-full border-b-2 border-[#18181B] bg-[#F3F0E8]">
+      <section className="tactile-card animate-fade-up overflow-hidden rounded-2xl">
+        <div className="relative aspect-[16/9] w-full overflow-hidden border-b-2 border-[#18181B] bg-[#F3F0E8]">
           <img
             src="/assets/hero-workshop.png"
             alt="Taller creativo ModelPop 3D"
             className="h-full w-full object-cover"
           />
+          <div className="pointer-events-none absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-transparent via-[#FF551A]/70 to-transparent animate-laser-sweep" />
           <span className="absolute left-3 top-3 rounded-lg border-2 border-[#18181B] bg-[#FDFBF7] px-2.5 py-0.5 font-[family-name:var(--font-jetbrains-mono)] text-[10px] font-bold uppercase tracking-wider">
-            ESTUDIO MÓVIL v1.0
+            ESTUDIO MÓVIL v2.0
           </span>
         </div>
 
         <div className="p-4">
           <h2 className="font-[family-name:var(--font-space-grotesk)] text-xl font-bold leading-tight">
-            Escanea con tu móvil, pule con IA e imprime en 3D
+            Escanea con guía 360°, edita con IA e imprime en 3D
           </h2>
           <p className="mt-1.5 text-sm leading-snug text-zinc-700">
-            Graba personas, rostros, partes del cuerpo u objetos. Ajusta escala,
-            colores AMS y exporta directo para <strong>Bambu Studio</strong>.
+            Captura personas, rostros u objetos paso a paso. Ajusta recorte,
+            giro, escala y pide retoques a la IA antes de mandar a <strong>Bambu Studio</strong>.
           </p>
 
           <div className="mt-4 flex flex-col gap-2.5">
@@ -138,7 +139,7 @@ export function HomeGallery() {
               className="tactile-btn flex w-full items-center justify-center gap-2 rounded-xl bg-[#FF551A] px-4 py-3.5 font-[family-name:var(--font-space-grotesk)] text-base font-bold text-white"
             >
               <Camera className="h-5 w-5" />
-              Nuevo escaneo 3D
+              Nuevo escaneo 3D guiado
             </Link>
 
             <button
@@ -155,16 +156,16 @@ export function HomeGallery() {
       </section>
 
       {/* Quick Capabilities Strip */}
-      <section className="mt-4 grid grid-cols-3 gap-2">
-        <div className="rounded-xl border-2 border-[#18181B] bg-[#FDFBF7] p-2.5 text-center">
-          <Sparkles className="mx-auto h-4 w-4 text-[#FF551A]" />
-          <p className="mt-1 text-[11px] font-bold leading-tight">Guía IA en vivo</p>
+      <section className="animate-fade-up mt-4 grid grid-cols-3 gap-2">
+        <div className="rounded-xl border-2 border-[#18181B] bg-[#FDFBF7] p-2.5 text-center shadow-[0_2px_0_#18181B]">
+          <Camera className="mx-auto h-4 w-4 text-[#FF551A]" />
+          <p className="mt-1 text-[11px] font-bold leading-tight">Guía 360° en vivo</p>
         </div>
-        <div className="rounded-xl border-2 border-[#18181B] bg-[#FDFBF7] p-2.5 text-center">
-          <Box className="mx-auto h-4 w-4 text-[#18181B]" />
-          <p className="mt-1 text-[11px] font-bold leading-tight">Editor 360° táctil</p>
+        <div className="rounded-xl border-2 border-[#18181B] bg-[#FDFBF7] p-2.5 text-center shadow-[0_2px_0_#18181B]">
+          <Sparkles className="mx-auto h-4 w-4 text-[#18181B]" />
+          <p className="mt-1 text-[11px] font-bold leading-tight">Edición 3D + IA</p>
         </div>
-        <div className="rounded-xl border-2 border-[#18181B] bg-[#FDFBF7] p-2.5 text-center">
+        <div className="rounded-xl border-2 border-[#18181B] bg-[#FDFBF7] p-2.5 text-center shadow-[0_2px_0_#18181B]">
           <Printer className="mx-auto h-4 w-4 text-[#00AE42]" />
           <p className="mt-1 text-[11px] font-bold leading-tight">.3MF + PDF doble</p>
         </div>
@@ -191,8 +192,8 @@ export function HomeGallery() {
               Todavía no tienes escaneos guardados
             </p>
             <p className="mt-1 text-xs text-zinc-600">
-              Pulsa <strong>Nuevo escaneo 3D</strong> o prueba el modelo de ejemplo
-              para ver cómo funciona el editor y la exportación a Bambu Lab.
+              Pulsa <strong>Nuevo escaneo 3D guiado</strong> o prueba el modelo de ejemplo
+              para ver cómo funciona el editor avanzado y la exportación a Bambu Lab.
             </p>
           </div>
         ) : (

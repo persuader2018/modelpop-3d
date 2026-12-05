@@ -54,9 +54,9 @@ export default function RootLayout({
       lang="es"
       className={`${spaceGrotesk.variable} ${inter.variable} ${jetbrainsMono.variable} h-full antialiased`}
     >
-      <body className="min-h-dvh studio-grid text-[#18181B] selection:bg-[#FF551A] selection:text-white">
+      <body className="min-h-dvh studio-grid-animated text-[#18181B] selection:bg-[#FF551A] selection:text-white">
         <PwaRegistrar />
-        <div className="mx-auto min-h-dvh w-full max-w-md bg-[#F3F0E8] md:my-4 md:min-h-[calc(100dvh-2rem)] md:rounded-[28px] md:border-2 md:border-[#18181B] md:shadow-[0_10px_0_#18181B] overflow-x-hidden flex flex-col">
+        <div className="mx-auto min-h-dvh w-full max-w-md studio-surface-wash md:my-4 md:min-h-[calc(100dvh-2rem)] md:rounded-[28px] md:border-2 md:border-[#18181B] md:shadow-[0_10px_0_#18181B] overflow-x-hidden flex flex-col">
           {children}
         </div>
       </body>

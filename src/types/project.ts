@@ -44,6 +44,9 @@ export interface CapturedMedia {
   dataUrl: string;
   source: "photo" | "video_frame" | "upload";
   angleHint: string;
+  ringLevel?: 1 | 2;
+  sectorIndex?: number;
+  sharpnessScore?: number;
   createdAt: number;
 }
 
@@ -68,8 +71,18 @@ export interface AiMarketingCopy {
 export interface EditorParams {
   clipBottomPct: number;
   clipTopPct: number;
+  clipLeftPct: number;
+  clipRightPct: number;
+  clipBackPct: number;
+  rotXDeg: number;
+  rotYDeg: number;
+  rotZDeg: number;
+  posXMm: number;
+  posYMm: number;
+  posZMm: number;
   targetHeightMm: number;
   depthScaleMm: number;
+  detailBoost: number;
   smoothingPasses: number;
   plinthShape: PlinthShape;
   plinthHeightMm: number;
@@ -95,34 +108,51 @@ export interface ModelProject {
   isDemo?: boolean;
 }
 
-export const CATEGORY_LABELS: Record<ScanCategory, { label: string; subtitle: string; recommendedShots: number }> = {
+export const CATEGORY_LABELS: Record<
+  ScanCategory,
+  { label: string; subtitle: string; recommendedShots: number; ringSectors: number }
+> = {
   face: {
     label: "Rostro / Busto",
-    subtitle: "Frente, ambos perfiles y giro suave",
-    recommendedShots: 4,
+    subtitle: "Vuelta a altura de ojos + giro elevado 45°",
+    recommendedShots: 12,
+    ringSectors: 6,
   },
   body: {
     label: "Persona / Cuerpo",
-    subtitle: "Vuelta completa de 360° manteniendo distancia",
-    recommendedShots: 6,
+    subtitle: "2 vueltas completas manteniendo 1,5 m de distancia",
+    recommendedShots: 16,
+    ringSectors: 8,
   },
   body_part: {
     label: "Parte del cuerpo",
-    subtitle: "Mano, oreja, pie o postura detallada",
-    recommendedShots: 4,
+    subtitle: "Mano, oreja o pie desde todos los ángulos",
+    recommendedShots: 12,
+    ringSectors: 6,
   },
   object: {
     label: "Objeto o figura",
-    subtitle: "Rodea el objeto con luz uniforme",
-    recommendedShots: 5,
+    subtitle: "8 fotos a ras y 8 fotos desde arriba (45°)",
+    recommendedShots: 16,
+    ringSectors: 8,
   },
 };
 
 export const DEFAULT_EDITOR_PARAMS: EditorParams = {
   clipBottomPct: 0,
   clipTopPct: 0,
+  clipLeftPct: 0,
+  clipRightPct: 0,
+  clipBackPct: 0,
+  rotXDeg: 0,
+  rotYDeg: 0,
+  rotZDeg: 0,
+  posXMm: 0,
+  posYMm: 0,
+  posZMm: 0,
   targetHeightMm: 115,
   depthScaleMm: 22,
+  detailBoost: 1.0,
   smoothingPasses: 2,
   plinthShape: "circle",
   plinthHeightMm: 10,
@@ -132,3 +162,15 @@ export const DEFAULT_EDITOR_PARAMS: EditorParams = {
   printerModel: "A1_MINI",
   invertedRelief: false,
 };
+
+/**
+ * Ensures older saved projects receive safe defaults for newly introduced editor parameters.
+ */
+export function normalizeEditorParams(
+  partial?: Partial<EditorParams> | null
+): EditorParams {
+  return {
+    ...DEFAULT_EDITOR_PARAMS,
+    ...(partial || {}),
+  };
+}

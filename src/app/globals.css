@@ -26,10 +26,94 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 
-.studio-grid {
+@keyframes gridDrift {
+  0% {
+    background-position: 0 0, 0 0, 0 0;
+  }
+  100% {
+    background-position: 32px 32px, 0 0, 0 0;
+  }
+}
+
+@keyframes laserSweep {
+  0% {
+    transform: translateY(-10%);
+    opacity: 0.15;
+  }
+  50% {
+    transform: translateY(105%);
+    opacity: 0.95;
+  }
+  100% {
+    transform: translateY(-10%);
+    opacity: 0.15;
+  }
+}
+
+@keyframes floatSoft {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes fadeUp {
+  0% {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pulseRadar {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.55;
+    transform: scale(1.06);
+  }
+}
+
+.studio-grid-animated {
   background-color: #f3f0e8;
-  background-image: radial-gradient(rgba(24, 24, 27, 0.14) 1px, transparent 1px);
-  background-size: 16px 16px;
+  background-image:
+    radial-gradient(rgba(24, 24, 27, 0.14) 1px, transparent 1px),
+    radial-gradient(circle at 15% 15%, rgba(255, 85, 26, 0.11), transparent 46%),
+    radial-gradient(circle at 85% 82%, rgba(0, 174, 66, 0.09), transparent 48%);
+  background-size: 16px 16px, 100% 100%, 100% 100%;
+  animation: gridDrift 22s linear infinite;
+}
+
+.studio-surface-wash {
+  background:
+    radial-gradient(circle at 88% 8%, rgba(255, 85, 26, 0.08), transparent 42%),
+    radial-gradient(circle at 12% 92%, rgba(0, 174, 66, 0.07), transparent 44%),
+    #f3f0e8;
+}
+
+.animate-fade-up {
+  animation: fadeUp 0.35s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-float-soft {
+  animation: floatSoft 4.2s ease-in-out infinite;
+}
+
+.animate-laser-sweep {
+  animation: laserSweep 1.7s ease-in-out infinite;
+}
+
+.animate-pulse-radar {
+  animation: pulseRadar 1.3s ease-in-out infinite;
 }
 
 .tactile-card {

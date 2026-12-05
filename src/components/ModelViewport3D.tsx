@@ -13,6 +13,7 @@ interface ModelViewport3DProps {
   accentColor: string;
   printerModel: BambuPrinterModel;
   wireframe: boolean;
+  aiScanning?: boolean;
   onToggleWireframe: () => void;
 }
 
@@ -23,6 +24,7 @@ export function ModelViewport3D({
   accentColor,
   printerModel,
   wireframe,
+  aiScanning = false,
   onToggleWireframe,
 }: ModelViewport3DProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -32,7 +34,6 @@ export function ModelViewport3D({
   const modelGroupRef = useRef<THREE.Group | null>(null);
   const bedGroupRef = useRef<THREE.Group | null>(null);
 
-  // Initialize Three.js scene once
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
@@ -44,6 +45,9 @@ export function ModelViewport3D({
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(width, height);
     renderer.setClearColor(0xfdfbf7, 1);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
     container.innerHTML = "";
     container.appendChild(renderer.domElement);
 
@@ -62,10 +66,20 @@ export function ModelViewport3D({
     controls.maxDistance = 650;
     controlsRef.current = controls;
 
-    // Warm studio 3-point lighting
-    scene.add(new THREE.AmbientLight(0xffffff, 0.85));
-    const key = new THREE.DirectionalLight(0xfff7ec, 1.35);
-    key.position.set(180, 280, 200);
+    // Warm studio 3-point lighting with soft shadows
+    scene.add(new THREE.AmbientLight(0xffffff, 0.72));
+    const key = new THREE.DirectionalLight(0xfff7ec, 1.45);
+    key.position.set(170, 290, 190);
+    key.castShadow = true;
+    key.shadow.mapSize.width = 1024;
+    key.shadow.mapSize.height = 1024;
+    key.shadow.camera.near = 20;
+    key.shadow.camera.far = 750;
+    key.shadow.camera.left = -200;
+    key.shadow.camera.right = 200;
+    key.shadow.camera.top = 200;
+    key.shadow.camera.bottom = -200;
+    key.shadow.bias = -0.0008;
     scene.add(key);
 
     const rim = new THREE.DirectionalLight(0xe0ecff, 0.55);
@@ -106,7 +120,6 @@ export function ModelViewport3D({
     };
   }, []);
 
-  // Update Bambu Lab build plate outline
   useEffect(() => {
     const bedGroup = bedGroupRef.current;
     if (!bedGroup) return;
@@ -115,12 +128,15 @@ export function ModelViewport3D({
     const spec = BAMBU_PRINTERS[printerModel];
     const plateGeom = new THREE.PlaneGeometry(spec.bedX, spec.bedY);
     plateGeom.rotateX(-Math.PI / 2);
-    const plateMat = new THREE.MeshBasicMaterial({
+    const plateMat = new THREE.MeshStandardMaterial({
       color: 0xeae5d9,
+      roughness: 0.92,
+      metalness: 0.02,
       side: THREE.DoubleSide,
     });
     const plateMesh = new THREE.Mesh(plateGeom, plateMat);
-    plateMesh.position.y = -0.3;
+    plateMesh.position.y = -0.35;
+    plateMesh.receiveShadow = true;
     bedGroup.add(plateMesh);
 
     const grid = new THREE.GridHelper(
@@ -142,7 +158,6 @@ export function ModelViewport3D({
     bedGroup.add(border);
   }, [printerModel]);
 
-  // Update 3D model geometry & materials
   useEffect(() => {
     const group = modelGroupRef.current;
     if (!group) return;
@@ -156,7 +171,10 @@ export function ModelViewport3D({
       metalness: 0.04,
       wireframe,
     });
-    group.add(new THREE.Mesh(sculptureGeometry, mainMat));
+    const mainMesh = new THREE.Mesh(sculptureGeometry, mainMat);
+    mainMesh.castShadow = true;
+    mainMesh.receiveShadow = true;
+    group.add(mainMesh);
 
     if (plinthGeometry) {
       const plinthMat = new THREE.MeshStandardMaterial({
@@ -165,7 +183,10 @@ export function ModelViewport3D({
         metalness: 0.06,
         wireframe,
       });
-      group.add(new THREE.Mesh(plinthGeometry, plinthMat));
+      const plinthMesh = new THREE.Mesh(plinthGeometry, plinthMat);
+      plinthMesh.castShadow = true;
+      plinthMesh.receiveShadow = true;
+      group.add(plinthMesh);
     }
   }, [sculptureGeometry, plinthGeometry, baseColor, accentColor, wireframe]);
 
@@ -189,11 +210,20 @@ export function ModelViewport3D({
     <div className="relative h-[300px] w-full overflow-hidden rounded-2xl border-2 border-[#18181B] bg-[#FDFBF7] shadow-[0_4px_0_#18181B]">
       <div ref={containerRef} className="h-full w-full touch-none" />
 
+      {aiScanning && (
+        <div className="pointer-events-none absolute inset-0 z-10 bg-[#FF551A]/10">
+          <div className="h-1.5 w-full bg-gradient-to-r from-transparent via-[#FF551A] to-transparent shadow-[0_0_14px_#FF551A] animate-laser-sweep" />
+          <div className="absolute bottom-3 left-3 rounded-lg border-2 border-[#18181B] bg-[#18181B] px-2.5 py-1 text-[11px] font-bold text-white">
+            IA aplicando cambios...
+          </div>
+        </div>
+      )}
+
       <div className="pointer-events-none absolute left-3 top-3 rounded-lg border border-[#18181B] bg-[#FDFBF7]/90 px-2 py-1 font-[family-name:var(--font-jetbrains-mono)] text-[10px] font-bold">
         360° · Arrastra para girar
       </div>
 
-      <div className="absolute bottom-3 right-3 flex items-center gap-1.5">
+      <div className="absolute bottom-3 right-3 z-20 flex items-center gap-1.5">
         <button
           type="button"
           onClick={onToggleWireframe}

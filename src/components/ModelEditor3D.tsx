@@ -7,10 +7,15 @@ import {
   Check,
   Layers,
   Maximize2,
+  Move3D,
   Palette,
   Printer,
+  RotateCw,
   Scissors,
+  Send,
   Sliders,
+  Sparkles,
+  Undo2,
 } from "lucide-react";
 import { ExportSheet } from "@/components/ExportSheet";
 import { ModelViewport3D } from "@/components/ModelViewport3D";
@@ -29,27 +34,82 @@ import {
   type PlinthShape,
 } from "@/types/project";
 
-type EditorTab = "clip" | "scale" | "colors" | "plinth" | "polish";
+type EditorTab = "ai" | "clip" | "transform" | "scale" | "colors" | "finish";
 
-const TABS: Array<{ id: EditorTab; label: string; icon: typeof Scissors }> = [
+const TABS: Array<{ id: EditorTab; label: string; icon: typeof Sparkles }> = [
+  { id: "ai", label: "Editar IA", icon: Sparkles },
   { id: "clip", label: "Recorte", icon: Scissors },
+  { id: "transform", label: "Girar/Mover", icon: Move3D },
   { id: "scale", label: "Escala", icon: Maximize2 },
   { id: "colors", label: "Colores", icon: Palette },
-  { id: "plinth", label: "Peana", icon: Layers },
-  { id: "polish", label: "Pulido", icon: Sliders },
+  { id: "finish", label: "Peana/Pulido", icon: Layers },
+];
+
+const ONE_TAP_PRESETS: Array<{
+  label: string;
+  patch: Partial<EditorParams>;
+  note: string;
+}> = [
+  {
+    label: "Suavizar rostro",
+    patch: { smoothingPasses: 4, detailBoost: 0.95, depthScaleMm: 22 },
+    note: "Suavizado nivel 4 aplicado para borrar rugosidades del escaneo.",
+  },
+  {
+    label: "Aplanar y centrar",
+    patch: {
+      clipBottomPct: 12,
+      rotXDeg: 0,
+      rotZDeg: 0,
+      posXMm: 0,
+      posYMm: 0,
+      posZMm: 0,
+    },
+    note: "Base inferior aplanada (12%) y pieza centrada sobre la placa.",
+  },
+  {
+    label: "Estilo escultura",
+    patch: {
+      plinthShape: "beveled",
+      plinthHeightMm: 12,
+      baseColor: "#EFECE4",
+      accentColor: "#2A2B2E",
+      depthScaleMm: 28,
+      detailBoost: 1.25,
+    },
+    note: "Acabado escultura con peana biselada grafito y relieve marcado.",
+  },
+  {
+    label: "Optimizar A1 mini",
+    patch: {
+      printerModel: "A1_MINI",
+      targetHeightMm: 110,
+      posXMm: 0,
+      posYMm: 0,
+      posZMm: 0,
+    },
+    note: "Tamaño adaptado a 110 mm para la cama de Bambu Lab A1 mini.",
+  },
 ];
 
 export function ModelEditor3D({ projectId }: { projectId: string }) {
   const [project, setProject] = useState<ModelProject | null>(null);
   const [loading, setLoading] = useState(true);
   const [heightField, setHeightField] = useState<Float32Array | null>(null);
-  const [activeTab, setActiveTab] = useState<EditorTab>("clip");
+  const [activeTab, setActiveTab] = useState<EditorTab>("ai");
   const [wireframe, setWireframe] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
   const [amsTarget, setAmsTarget] = useState<"base" | "accent">("base");
 
-  // Load project from IndexedDB
+  // Undo history stack
+  const [history, setHistory] = useState<EditorParams[]>([]);
+
+  // AI Text editing state
+  const [aiPrompt, setAiPrompt] = useState("");
+  const [aiApplying, setAiApplying] = useState(false);
+  const [aiMessage, setAiMessage] = useState<string | null>(null);
+
   useEffect(() => {
     let active = true;
     getProject(projectId)
@@ -74,7 +134,6 @@ export function ModelEditor3D({ projectId }: { projectId: string }) {
     return buildPrintableMesh(heightField, project.editorParams);
   }, [project, heightField]);
 
-  // Clean up old geometries on unmount or rebuild
   useEffect(() => {
     return () => {
       built?.sculptureGeometry.dispose();
@@ -88,9 +147,12 @@ export function ModelEditor3D({ projectId }: { projectId: string }) {
     return calculatePrintStats(built.mergedGeometry, project.editorParams);
   }, [project, built]);
 
-  function updateParams(patch: Partial<EditorParams>) {
+  function updateParams(patch: Partial<EditorParams>, recordHistory = true) {
     setProject((prev) => {
       if (!prev) return prev;
+      if (recordHistory) {
+        setHistory((h) => [...h.slice(-19), prev.editorParams]);
+      }
       const next: ModelProject = {
         ...prev,
         editorParams: { ...prev.editorParams, ...patch },
@@ -101,6 +163,46 @@ export function ModelEditor3D({ projectId }: { projectId: string }) {
       });
       return next;
     });
+  }
+
+  function handleUndo() {
+    if (history.length === 0) return;
+    const previous = history[history.length - 1];
+    setHistory((h) => h.slice(0, -1));
+    updateParams(previous, false);
+    setAiMessage("Cambio anterior deshecho.");
+  }
+
+  async function handleAiEditSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!project || !aiPrompt.trim() || aiApplying) return;
+    setAiApplying(true);
+    setAiMessage(null);
+
+    try {
+      const res = await fetch("/api/model/edit-ai", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          instruction: aiPrompt.trim(),
+          currentParams: project.editorParams,
+          projectName: project.name,
+          category: project.category,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.patch) {
+        setAiMessage(data.error || "No se pudo aplicar el cambio. Prueba otra frase.");
+      } else {
+        updateParams(data.patch, true);
+        setAiMessage(data.explanation || "Modelo actualizado con IA.");
+        setAiPrompt("");
+      }
+    } catch {
+      setAiMessage("Error de conexión con la IA. Inténtalo de nuevo.");
+    } finally {
+      setAiApplying(false);
+    }
   }
 
   if (loading) {
@@ -129,8 +231,8 @@ export function ModelEditor3D({ projectId }: { projectId: string }) {
 
   return (
     <div className="flex flex-1 flex-col px-4 pb-8 pt-4">
-      {/* Top Bar */}
-      <header className="flex items-center justify-between gap-2 pb-3">
+      {/* Top Bar with Undo & Print */}
+      <header className="flex items-center justify-between gap-1.5 pb-3">
         <Link
           href="/"
           className="tactile-btn-sm flex items-center gap-1 rounded-xl bg-[#FDFBF7] px-2.5 py-2 text-xs font-bold"
@@ -158,6 +260,16 @@ export function ModelEditor3D({ projectId }: { projectId: string }) {
 
         <button
           type="button"
+          onClick={handleUndo}
+          disabled={history.length === 0}
+          className="tactile-btn-sm flex items-center gap-1 rounded-xl bg-[#FDFBF7] px-2.5 py-2 text-xs font-bold disabled:opacity-40"
+          title="Deshacer último cambio"
+        >
+          <Undo2 className="h-3.5 w-3.5" />
+        </button>
+
+        <button
+          type="button"
           onClick={() => setExportOpen(true)}
           className="tactile-btn-sm flex items-center gap-1.5 rounded-xl bg-[#00AE42] px-3 py-2 text-xs font-bold text-white"
         >
@@ -166,7 +278,7 @@ export function ModelEditor3D({ projectId }: { projectId: string }) {
         </button>
       </header>
 
-      {/* 360° 3D Viewport */}
+      {/* 360° 3D Viewport with Shadows & AI Laser */}
       <ModelViewport3D
         sculptureGeometry={built?.sculptureGeometry ?? null}
         plinthGeometry={built?.plinthGeometry ?? null}
@@ -174,16 +286,12 @@ export function ModelEditor3D({ projectId }: { projectId: string }) {
         accentColor={params.accentColor}
         printerModel={params.printerModel}
         wireframe={wireframe}
+        aiScanning={aiApplying}
         onToggleWireframe={() => setWireframe((v) => !v)}
       />
 
-      {/* AI Summary Pill */}
-      <div className="mt-3 rounded-xl border-2 border-[#18181B] bg-[#FDFBF7] px-3 py-2 text-[11px] leading-snug text-zinc-700">
-        <strong className="text-[#FF551A]">IA:</strong> {project.aiSummary}
-      </div>
-
-      {/* 5 Tactile Editor Tabs */}
-      <nav className="mt-3 grid grid-cols-5 gap-1.5">
+      {/* 6 Tactile Editor Tabs (2 neat rows of 3) */}
+      <nav className="mt-3 grid grid-cols-3 gap-1.5">
         {TABS.map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.id;
@@ -192,14 +300,16 @@ export function ModelEditor3D({ projectId }: { projectId: string }) {
               key={tab.id}
               type="button"
               onClick={() => setActiveTab(tab.id)}
-              className={`flex flex-col items-center justify-center gap-1 rounded-xl border-2 border-[#18181B] py-2 text-[10px] font-bold transition-colors ${
+              className={`flex items-center justify-center gap-1.5 rounded-xl border-2 border-[#18181B] py-2 text-[11px] font-bold transition-colors ${
                 active
-                  ? "bg-[#18181B] text-white"
+                  ? tab.id === "ai"
+                    ? "bg-[#FF551A] text-white"
+                    : "bg-[#18181B] text-white"
                   : "bg-[#FDFBF7] text-[#18181B]"
               }`}
             >
-              <Icon className="h-3.5 w-3.5" />
-              {tab.label}
+              <Icon className="h-3.5 w-3.5 shrink-0" />
+              <span>{tab.label}</span>
             </button>
           );
         })}
@@ -207,54 +317,201 @@ export function ModelEditor3D({ projectId }: { projectId: string }) {
 
       {/* Active Tool Panel */}
       <section className="tactile-card mt-3 rounded-2xl p-4">
-        {activeTab === "clip" && (
-          <div className="space-y-4">
+        {activeTab === "ai" && (
+          <div className="space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="font-[family-name:var(--font-space-grotesk)] text-sm font-bold">
-                Recorte y base plana
+                Arreglar o editar con IA
+              </h3>
+              <span className="rounded-full border border-[#18181B] bg-[#F3F0E8] px-2 py-0.5 text-[10px] font-bold">
+                Gemini 3D
+              </span>
+            </div>
+
+            <form onSubmit={handleAiEditSubmit} className="flex flex-col gap-2">
+              <textarea
+                rows={2}
+                value={aiPrompt}
+                onChange={(e) => setAiPrompt(e.target.value)}
+                placeholder='Ej: "Suaviza los rasgos, recorta un poco los lados, gíralo 15° y pon peana biselada en terracota"'
+                className="w-full rounded-xl border-2 border-[#18181B] bg-white px-3 py-2 text-xs font-medium leading-snug focus:outline-none focus:ring-2 focus:ring-[#FF551A]"
+              />
+              <button
+                type="submit"
+                disabled={aiApplying || !aiPrompt.trim()}
+                className="tactile-btn-sm flex w-full items-center justify-center gap-2 rounded-xl bg-[#FF551A] py-2.5 text-xs font-bold text-white disabled:opacity-50"
+              >
+                <Send className="h-3.5 w-3.5" />
+                {aiApplying ? "Aplicando mejora con IA..." : "Aplicar orden con IA"}
+              </button>
+            </form>
+
+            {aiMessage && (
+              <div className="rounded-xl border-2 border-[#18181B] bg-[#F3F0E8] px-3 py-2 text-xs font-medium text-[#18181B]">
+                <strong className="text-[#00AE42]">Listo:</strong> {aiMessage}
+              </div>
+            )}
+
+            <div>
+              <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wide text-zinc-600">
+                Atajos de 1 toque
+              </p>
+              <div className="grid grid-cols-2 gap-1.5">
+                {ONE_TAP_PRESETS.map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => {
+                      updateParams(preset.patch, true);
+                      setAiMessage(preset.note);
+                    }}
+                    className="rounded-xl border-2 border-[#18181B] bg-[#F3F0E8] px-2.5 py-2 text-left text-[11px] font-bold hover:bg-[#E9E4D8]"
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {activeTab === "clip" && (
+          <div className="space-y-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-[family-name:var(--font-space-grotesk)] text-sm font-bold">
+                Recorte en 6 lados
+              </h3>
+              <div className="flex gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => updateParams({ clipBottomPct: 12 })}
+                  className="rounded-lg border border-[#18181B] bg-[#F3F0E8] px-2 py-1 text-[10px] font-bold"
+                >
+                  Aplanar base
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateParams({
+                      clipBottomPct: 0,
+                      clipTopPct: 0,
+                      clipLeftPct: 0,
+                      clipRightPct: 0,
+                      clipBackPct: 0,
+                    })
+                  }
+                  className="rounded-lg border border-[#18181B] bg-white px-2 py-1 text-[10px] font-bold"
+                >
+                  Resetear
+                </button>
+              </div>
+            </div>
+
+            {[
+              { key: "clipBottomPct" as const, label: "Inferior (base)", max: 45 },
+              { key: "clipTopPct" as const, label: "Superior", max: 40 },
+              { key: "clipLeftPct" as const, label: "Izquierda", max: 35 },
+              { key: "clipRightPct" as const, label: "Derecha", max: 35 },
+              { key: "clipBackPct" as const, label: "Recorte trasero (grosor)", max: 75 },
+            ].map((item) => (
+              <div key={item.key}>
+                <div className="mb-1 flex justify-between text-xs font-semibold">
+                  <span>{item.label}</span>
+                  <span className="font-[family-name:var(--font-jetbrains-mono)]">
+                    {params[item.key]}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={item.max}
+                  value={params[item.key]}
+                  onChange={(e) =>
+                    updateParams({ [item.key]: Number(e.target.value) })
+                  }
+                  className="studio-range w-full"
+                />
+              </div>
+            ))}
+          </div>
+        )}
+
+        {activeTab === "transform" && (
+          <div className="space-y-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-[family-name:var(--font-space-grotesk)] text-sm font-bold">
+                Girar y mover en cama
               </h3>
               <button
                 type="button"
-                onClick={() => updateParams({ clipBottomPct: 12, clipTopPct: 0 })}
-                className="rounded-lg border border-[#18181B] bg-[#F3F0E8] px-2.5 py-1 text-[11px] font-bold"
+                onClick={() =>
+                  updateParams({
+                    rotXDeg: 0,
+                    rotYDeg: 0,
+                    rotZDeg: 0,
+                    posXMm: 0,
+                    posYMm: 0,
+                    posZMm: 0,
+                  })
+                }
+                className="rounded-lg border border-[#18181B] bg-[#F3F0E8] px-2.5 py-1 text-[10px] font-bold"
               >
-                Aplanar base (12%)
+                Centrar y apoyar
               </button>
             </div>
 
-            <div>
-              <div className="mb-1 flex justify-between text-xs font-semibold">
-                <span>Recorte inferior (base)</span>
-                <span className="font-[family-name:var(--font-jetbrains-mono)]">
-                  {params.clipBottomPct}%
-                </span>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={40}
-                value={params.clipBottomPct}
-                onChange={(e) => updateParams({ clipBottomPct: Number(e.target.value) })}
-                className="studio-range w-full"
-              />
+            {/* Quick 90 deg rotation */}
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  updateParams({ rotYDeg: ((params.rotYDeg - 90 + 540) % 360) - 180 })
+                }
+                className="tactile-btn-sm flex items-center justify-center gap-1 rounded-xl bg-[#F3F0E8] py-2 text-xs font-bold"
+              >
+                <RotateCw className="h-3.5 w-3.5 -scale-x-100" />
+                Girar -90°
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  updateParams({ rotYDeg: ((params.rotYDeg + 90 + 540) % 360) - 180 })
+                }
+                className="tactile-btn-sm flex items-center justify-center gap-1 rounded-xl bg-[#F3F0E8] py-2 text-xs font-bold"
+              >
+                <RotateCw className="h-3.5 w-3.5" />
+                Girar +90°
+              </button>
             </div>
 
-            <div>
-              <div className="mb-1 flex justify-between text-xs font-semibold">
-                <span>Recorte superior</span>
-                <span className="font-[family-name:var(--font-jetbrains-mono)]">
-                  {params.clipTopPct}%
-                </span>
+            {[
+              { key: "rotYDeg" as const, label: "Giro horizontal (Y)", min: -180, max: 180, unit: "°" },
+              { key: "rotXDeg" as const, label: "Inclinación frente/atrás (X)", min: -90, max: 90, unit: "°" },
+              { key: "rotZDeg" as const, label: "Inclinación lateral (Z)", min: -90, max: 90, unit: "°" },
+              { key: "posXMm" as const, label: "Mover Izquierda / Derecha", min: -60, max: 60, unit: " mm" },
+              { key: "posZMm" as const, label: "Mover Adelante / Atrás", min: -60, max: 60, unit: " mm" },
+              { key: "posYMm" as const, label: "Elevación sobre cama", min: 0, max: 30, unit: " mm" },
+            ].map((item) => (
+              <div key={item.key}>
+                <div className="mb-1 flex justify-between text-xs font-semibold">
+                  <span>{item.label}</span>
+                  <span className="font-[family-name:var(--font-jetbrains-mono)]">
+                    {params[item.key]}
+                    {item.unit}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={item.min}
+                  max={item.max}
+                  value={params[item.key]}
+                  onChange={(e) =>
+                    updateParams({ [item.key]: Number(e.target.value) })
+                  }
+                  className="studio-range w-full"
+                />
               </div>
-              <input
-                type="range"
-                min={0}
-                max={35}
-                value={params.clipTopPct}
-                onChange={(e) => updateParams({ clipTopPct: Number(e.target.value) })}
-                className="studio-range w-full"
-              />
-            </div>
+            ))}
           </div>
         )}
 
@@ -382,11 +639,24 @@ export function ModelEditor3D({ projectId }: { projectId: string }) {
           </div>
         )}
 
-        {activeTab === "plinth" && (
+        {activeTab === "finish" && (
           <div className="space-y-4">
-            <h3 className="font-[family-name:var(--font-space-grotesk)] text-sm font-bold">
-              Peana / Base automática
-            </h3>
+            <div className="flex items-center justify-between">
+              <h3 className="font-[family-name:var(--font-space-grotesk)] text-sm font-bold flex items-center gap-1.5">
+                <Sliders className="h-4 w-4 text-[#FF551A]" />
+                Peana y pulido 3D
+              </h3>
+              <button
+                type="button"
+                onClick={() => updateParams({ invertedRelief: !params.invertedRelief })}
+                className={`rounded-lg border border-[#18181B] px-2.5 py-1 text-[10px] font-bold ${
+                  params.invertedRelief ? "bg-[#18181B] text-white" : "bg-[#F3F0E8]"
+                }`}
+              >
+                {params.invertedRelief ? "Relieve invertido" : "Invertir relieve"}
+              </button>
+            </div>
+
             <div className="grid grid-cols-4 gap-1.5">
               {(
                 [
@@ -431,25 +701,6 @@ export function ModelEditor3D({ projectId }: { projectId: string }) {
                 />
               </div>
             )}
-          </div>
-        )}
-
-        {activeTab === "polish" && (
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="font-[family-name:var(--font-space-grotesk)] text-sm font-bold">
-                Pulido y relieve 3D
-              </h3>
-              <button
-                type="button"
-                onClick={() => updateParams({ invertedRelief: !params.invertedRelief })}
-                className={`rounded-lg border border-[#18181B] px-2.5 py-1 text-[11px] font-bold ${
-                  params.invertedRelief ? "bg-[#18181B] text-white" : "bg-[#F3F0E8]"
-                }`}
-              >
-                {params.invertedRelief ? "Relieve invertido" : "Invertir relieve"}
-              </button>
-            </div>
 
             <div>
               <div className="mb-1 flex justify-between text-xs font-semibold">
@@ -484,6 +735,26 @@ export function ModelEditor3D({ projectId }: { projectId: string }) {
                 value={params.depthScaleMm}
                 onChange={(e) =>
                   updateParams({ depthScaleMm: Number(e.target.value) })
+                }
+                className="studio-range w-full"
+              />
+            </div>
+
+            <div>
+              <div className="mb-1 flex justify-between text-xs font-semibold">
+                <span>Nitidez / Detalle de relieve</span>
+                <span className="font-[family-name:var(--font-jetbrains-mono)]">
+                  {Math.round((params.detailBoost || 1) * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={60}
+                max={160}
+                step={5}
+                value={Math.round((params.detailBoost || 1) * 100)}
+                onChange={(e) =>
+                  updateParams({ detailBoost: Number(e.target.value) / 100 })
                 }
                 className="studio-range w-full"
               />
