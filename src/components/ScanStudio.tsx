@@ -360,14 +360,14 @@ export function ScanStudio() {
                   setCategory(key);
                   setProjectName(`Escaneo ${CATEGORY_LABELS[key].label.split(" ")[0]}`);
                 }}
-                className={`flex items-center gap-2 rounded-xl border-2 border-[#18181B] px-3 py-2.5 text-left text-xs font-bold transition-colors ${
+                className={`flex items-center gap-1.5 rounded-xl border-2 border-[#18181B] px-2.5 py-2.5 text-left text-[11px] font-bold leading-tight transition-colors ${
                   selected
                     ? "bg-[#FF551A] text-white shadow-[0_2px_0_#18181B]"
                     : "bg-[#F3F0E8] text-[#18181B]"
                 }`}
               >
                 <Icon className="h-4 w-4 shrink-0" />
-                <span className="truncate">{CATEGORY_LABELS[key].label}</span>
+                <span>{CATEGORY_LABELS[key].label}</span>
               </button>
             );
           })}
