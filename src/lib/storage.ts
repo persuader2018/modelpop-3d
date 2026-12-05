@@ -76,26 +76,29 @@ export function createDemoProject(): ModelProject {
     captures: [],
     providerUsed: "local_gemini",
     aiSummary:
-      "Modelo de demostración optimizado para cama Bambu Lab con base circular estable, relieve suave y zonas listas para impresión multicolor AMS.",
+      "Modelo exento en 3D sin placa de fondo, con volumen orgánico y listo para imprimir en tu Bambu Lab.",
     aiMarketingCopy: {
       headline: "Busto Escultórico Edición Estudio",
-      tagline: "Volumen equilibrado, base nivelada y acabado listo para PLA Mate",
+      tagline: "Silueta recortada 3D, volumen suave y lista para PLA Blanco",
       description:
-        "Pieza preparada para impresión directa en Bambu Lab sin necesidad de soportes complejos. La combinación de relieve frontal definido y peana circular garantiza estabilidad desde la primera capa.",
+        "Pieza exenta preparada para impresión directa en Bambu Lab sin placas sobrantes alrededor. El volumen redondeado y la base inferior plana facilitan una primera capa limpia.",
       printTips: [
         "Altura de capa recomendada: 0,16 mm para resaltar rasgos suaves.",
         "Relleno gyroid al 12 % para ahorrar filamento manteniendo rigidez.",
-        "Sin soportes necesarios gracias al ángulo controlado y base plana.",
+        "Activa soportes tipo árbol solo si inclinas mucho la pieza.",
       ],
-      materialSuggestion: "PLA Matte Marfil + detalle Naranja Estudio en peana",
+      materialSuggestion: "PLA Blanco Puro o PLA Matte Marfil",
     },
     editorParams: {
       ...DEFAULT_EDITOR_PARAMS,
       targetHeightMm: 120,
-      depthScaleMm: 24,
+      depthScaleMm: 28,
       smoothingPasses: 2,
-      plinthShape: "circle",
+      plinthShape: "none",
       plinthHeightMm: 10,
+      baseColor: "#FFFFFF",
+      meshStyle: "isolated",
+      bgThreshold: 0.24,
     },
     isDemo: true,
   };

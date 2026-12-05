@@ -1,10 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  AlertTriangle,
   ArrowLeft,
   Box,
   Camera,
@@ -15,7 +14,7 @@ import {
   RefreshCw,
   Sparkles,
   Square,
-  Sun,
+  Timer,
   Trash2,
   User,
   Users,
@@ -38,96 +37,81 @@ const CATEGORY_ICONS: Record<ScanCategory, typeof User> = {
 };
 
 interface LiveMetrics {
-  brightness: number; // 0..255
-  sharpness: number; // 0..100
-  motion: number; // 0..100
-  lightStatus: "dark" | "ok" | "bright";
-  focusStatus: "blurry" | "ok";
-  motionStatus: "still" | "steady" | "fast";
+  lightOk: boolean;
+  focusOk: boolean;
+  sharpness: number;
+  lightLabel: string;
+  focusLabel: string;
 }
 
-const DEFAULT_METRICS: LiveMetrics = {
-  brightness: 128,
-  sharpness: 55,
-  motion: 5,
-  lightStatus: "ok",
-  focusStatus: "ok",
-  motionStatus: "steady",
-};
-
-function computeFrameMetrics(
-  video: HTMLVideoElement,
-  prevGray: Uint8Array | null
-): { metrics: LiveMetrics; gray: Uint8Array } | null {
-  if (!video.videoWidth || !video.videoHeight) return null;
+function measureVideoQuality(video: HTMLVideoElement): LiveMetrics {
+  if (!video.videoWidth || !video.videoHeight) {
+    return {
+      lightOk: true,
+      focusOk: true,
+      sharpness: 55,
+      lightLabel: "Luz OK",
+      focusLabel: "Enfocado",
+    };
+  }
   const w = 96;
   const h = 72;
   const canvas = document.createElement("canvas");
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext("2d");
-  if (!ctx) return null;
-
+  if (!ctx) {
+    return {
+      lightOk: true,
+      focusOk: true,
+      sharpness: 55,
+      lightLabel: "Luz OK",
+      focusLabel: "Enfocado",
+    };
+  }
   ctx.drawImage(video, 0, 0, w, h);
   const data = ctx.getImageData(0, 0, w, h).data;
   const gray = new Uint8Array(w * h);
 
   let lumSum = 0;
-  let motionDiffSum = 0;
   for (let i = 0; i < w * h; i++) {
     const idx = i * 4;
     const g = Math.round(0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2]);
     gray[i] = g;
     lumSum += g;
-    if (prevGray && prevGray.length === gray.length) {
-      motionDiffSum += Math.abs(g - prevGray[i]);
-    }
   }
 
-  // Simple gradient sharpness over interior pixels
   let edgeSum = 0;
   let edgeCount = 0;
   for (let y = 1; y < h - 1; y++) {
     for (let x = 1; x < w - 1; x++) {
       const i = y * w + x;
-      const gx = Math.abs(gray[i + 1] - gray[i - 1]);
-      const gy = Math.abs(gray[i + w] - gray[i - w]);
-      edgeSum += gx + gy;
+      edgeSum += Math.abs(gray[i + 1] - gray[i - 1]) + Math.abs(gray[i + w] - gray[i - w]);
       edgeCount++;
     }
   }
 
-  const brightness = Math.round(lumSum / (w * h));
-  const avgEdge = edgeSum / Math.max(1, edgeCount);
-  const sharpness = Math.min(100, Math.round(avgEdge * 2.4));
-  const motion = prevGray ? Math.min(100, Math.round((motionDiffSum / (w * h)) * 2.5)) : 4;
+  const brightness = lumSum / (w * h);
+  const sharpness = Math.min(100, Math.round((edgeSum / Math.max(1, edgeCount)) * 2.4));
 
-  const lightStatus =
-    brightness < 58 ? "dark" : brightness > 218 ? "bright" : "ok";
-  const focusStatus = sharpness < 18 ? "blurry" : "ok";
-  const motionStatus =
-    motion > 34 ? "fast" : motion < 2 ? "still" : "steady";
-
+  const lightOk = brightness >= 55 && brightness <= 220;
+  const focusOk = sharpness >= 15;
   return {
-    metrics: {
-      brightness,
-      sharpness,
-      motion,
-      lightStatus,
-      focusStatus,
-      motionStatus,
-    },
-    gray,
+    lightOk,
+    focusOk,
+    sharpness,
+    lightLabel: brightness < 55 ? "Poca luz" : brightness > 220 ? "Mucha luz" : "Luz OK",
+    focusLabel: focusOk ? "Enfocado" : "Quieto...",
   };
 }
 
-async function fileToCompressedDataUrl(file: File, maxDim = 900): Promise<string> {
+async function fileToCompressedDataUrl(file: File, maxDim = 960): Promise<string> {
   const url = URL.createObjectURL(file);
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const el = new Image();
       el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error("No se pudo cargar la imagen"));
+      el.onerror = () => reject(new Error("Imagen no compatible"));
       el.src = url;
     });
     const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
@@ -137,42 +121,59 @@ async function fileToCompressedDataUrl(file: File, maxDim = 900): Promise<string
     const ctx = canvas.getContext("2d");
     if (!ctx) return "";
     ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-    return canvas.toDataURL("image/jpeg", 0.85);
+    return canvas.toDataURL("image/jpeg", 0.86);
   } finally {
     URL.revokeObjectURL(url);
   }
 }
 
-async function extractFramesFromVideoFile(file: File, maxFrames = 12): Promise<string[]> {
+async function extractFramesFromVideoFile(file: File, maxFrames = 8): Promise<string[]> {
   const url = URL.createObjectURL(file);
   const video = document.createElement("video");
   video.muted = true;
   video.playsInline = true;
+  video.preload = "auto";
   video.src = url;
 
   try {
     await new Promise<void>((resolve, reject) => {
-      video.onloadedmetadata = () => resolve();
-      video.onerror = () => reject(new Error("Vídeo no compatible"));
+      const timer = setTimeout(() => reject(new Error("Tiempo agotado leyendo vídeo")), 12000);
+      video.onloadeddata = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      video.onerror = () => {
+        clearTimeout(timer);
+        reject(new Error("Vídeo no compatible"));
+      };
     });
 
-    const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 4;
+    const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 3;
     const frames: string[] = [];
     const canvas = document.createElement("canvas");
-    const scale = Math.min(1, 900 / Math.max(video.videoWidth || 720, video.videoHeight || 720));
-    canvas.width = Math.max(320, Math.round((video.videoWidth || 720) * scale));
-    canvas.height = Math.max(320, Math.round((video.videoHeight || 720) * scale));
+    const vw = video.videoWidth || 720;
+    const vh = video.videoHeight || 720;
+    const scale = Math.min(1, 960 / Math.max(vw, vh));
+    canvas.width = Math.max(320, Math.round(vw * scale));
+    canvas.height = Math.max(320, Math.round(vh * scale));
     const ctx = canvas.getContext("2d");
 
     for (let i = 0; i < maxFrames; i++) {
-      const targetTime = Math.min(duration - 0.1, (duration / (maxFrames + 1)) * (i + 1));
-      video.currentTime = Math.max(0, targetTime);
+      const targetTime = Math.min(
+        Math.max(0, duration - 0.08),
+        (duration / (maxFrames + 1)) * (i + 1)
+      );
+      video.currentTime = targetTime;
       await new Promise<void>((resolve) => {
-        video.onseeked = () => resolve();
+        const fallback = setTimeout(() => resolve(), 900);
+        video.onseeked = () => {
+          clearTimeout(fallback);
+          resolve();
+        };
       });
       if (ctx) {
         ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-        frames.push(canvas.toDataURL("image/jpeg", 0.84));
+        frames.push(canvas.toDataURL("image/jpeg", 0.86));
       }
     }
     return frames;
@@ -181,137 +182,32 @@ async function extractFramesFromVideoFile(file: File, maxFrames = 12): Promise<s
   }
 }
 
-function SectorRingHud({
-  totalSectors,
-  coveredCount,
-  ringLevel,
-  category,
-  isRecording,
-}: {
-  totalSectors: number;
-  coveredCount: number;
-  ringLevel: 1 | 2;
-  category: ScanCategory;
-  isRecording: boolean;
-}) {
-  const perRing = totalSectors / 2;
-  const activeSector = Math.min(totalSectors - 1, coveredCount);
-  const radius = 84;
-  const cx = 110;
-  const cy = 110;
-
-  return (
-    <svg
-      viewBox="0 0 220 220"
-      className="pointer-events-none absolute inset-0 m-auto h-[88%] w-[88%]"
-    >
-      {/* Category framing silhouette */}
-      {category === "face" && (
-        <g stroke="#FDFBF7" strokeWidth="1.6" strokeDasharray="5 4" fill="none" opacity="0.8">
-          <ellipse cx="110" cy="94" rx="34" ry="44" />
-          <path d="M 64 176 Q 110 140 156 176" />
-        </g>
-      )}
-      {category === "body" && (
-        <g stroke="#FDFBF7" strokeWidth="1.6" strokeDasharray="5 4" fill="none" opacity="0.8">
-          <circle cx="110" cy="54" r="15" />
-          <rect x="82" y="72" width="56" height="96" rx="18" />
-        </g>
-      )}
-      {category === "body_part" && (
-        <g stroke="#FDFBF7" strokeWidth="1.6" strokeDasharray="5 4" fill="none" opacity="0.8">
-          <rect x="70" y="64" width="80" height="92" rx="26" />
-          <circle cx="110" cy="110" r="14" />
-        </g>
-      )}
-      {category === "object" && (
-        <g stroke="#FDFBF7" strokeWidth="1.6" strokeDasharray="5 4" fill="none" opacity="0.8">
-          <rect x="64" y="64" width="92" height="92" rx="12" />
-          <line x1="110" y1="54" x2="110" y2="166" opacity="0.5" />
-          <line x1="54" y1="110" x2="166" y2="110" opacity="0.5" />
-        </g>
-      )}
-
-      {/* Outer Ring (Nivel 1: Altura media) & Inner Ring (Nivel 2: Picado 45°) */}
-      {Array.from({ length: perRing }).map((_, idx) => {
-        const startAngle = ((idx * 360) / perRing - 90) * (Math.PI / 180);
-        const endAngle = (((idx + 1) * 360) / perRing - 95) * (Math.PI / 180);
-
-        const r1 = radius;
-        const x1 = cx + r1 * Math.cos(startAngle);
-        const y1 = cy + r1 * Math.sin(startAngle);
-        const x2 = cx + r1 * Math.cos(endAngle);
-        const y2 = cy + r1 * Math.sin(endAngle);
-
-        const done1 = idx < Math.min(perRing, coveredCount);
-        const current1 = ringLevel === 1 && idx === activeSector;
-
-        const r2 = radius - 14;
-        const ix1 = cx + r2 * Math.cos(startAngle);
-        const iy1 = cy + r2 * Math.sin(startAngle);
-        const ix2 = cx + r2 * Math.cos(endAngle);
-        const iy2 = cy + r2 * Math.sin(endAngle);
-
-        const done2 = idx + perRing < coveredCount;
-        const current2 = ringLevel === 2 && idx + perRing === activeSector;
-
-        return (
-          <g key={idx}>
-            <path
-              d={`M ${x1} ${y1} A ${r1} ${r1} 0 0 1 ${x2} ${y2}`}
-              fill="none"
-              stroke={done1 ? "#00AE42" : current1 ? "#FF551A" : "rgba(255,255,255,0.35)"}
-              strokeWidth={current1 ? "6" : "4.5"}
-              strokeLinecap="round"
-              className={current1 ? "animate-pulse" : ""}
-            />
-            <path
-              d={`M ${ix1} ${iy1} A ${r2} ${r2} 0 0 1 ${ix2} ${iy2}`}
-              fill="none"
-              stroke={done2 ? "#00AE42" : current2 ? "#FF551A" : "rgba(255,255,255,0.22)"}
-              strokeWidth={current2 ? "5" : "3.5"}
-              strokeLinecap="round"
-              className={current2 ? "animate-pulse" : ""}
-            />
-          </g>
-        );
-      })}
-
-      {isRecording && (
-        <circle
-          cx={cx}
-          cy={cy}
-          r={radius + 9}
-          fill="none"
-          stroke="#FF551A"
-          strokeWidth="1.5"
-          strokeDasharray="6 6"
-          className="animate-pulse-radar"
-        />
-      )}
-    </svg>
-  );
-}
-
 export function ScanStudio() {
   const router = useRouter();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const recordTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const handsFreeTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const metricsTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const prevGrayRef = useRef<Uint8Array | null>(null);
 
-  const [category, setCategory] = useState<ScanCategory>("face");
-  const [projectName, setProjectName] = useState("Escaneo Rostro");
-  const [facingMode, setFacingMode] = useState<"environment" | "user">("environment");
+  const [category, setCategory] = useState<ScanCategory>("body_part");
+  const [projectName, setProjectName] = useState("Escaneo Mano");
+  const [facingMode, setFacingMode] = useState<"environment" | "user">("user");
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
-  const [captureMode, setCaptureMode] = useState<"photo" | "video">("photo");
+  const [captureMode, setCaptureMode] = useState<"handsfree" | "video" | "photo">("handsfree");
+  const [countdown, setCountdown] = useState<number | null>(null);
   const [isRecording, setIsRecording] = useState(false);
-  const [liveMetrics, setLiveMetrics] = useState<LiveMetrics>(DEFAULT_METRICS);
-  const [skippedBlurry, setSkippedBlurry] = useState(0);
+  const [liveMetrics, setLiveMetrics] = useState<LiveMetrics>({
+    lightOk: true,
+    focusOk: true,
+    sharpness: 60,
+    lightLabel: "Luz OK",
+    focusLabel: "Enfocado",
+  });
 
   const [captures, setCaptures] = useState<CapturedMedia[]>([]);
+  const [uploadingFiles, setUploadingFiles] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const [analysis, setAnalysis] = useState<ScanAnalysisResult | null>(null);
   const [generating, setGenerating] = useState(false);
@@ -319,34 +215,39 @@ export function ScanStudio() {
 
   const catInfo = CATEGORY_LABELS[category];
   const recommendedShots = catInfo.recommendedShots;
-  const perRing = catInfo.ringSectors;
-  const ring1Count = Math.min(perRing, captures.length);
-  const ring2Count = Math.max(0, captures.length - perRing);
-  const currentRingLevel: 1 | 2 = captures.length < perRing ? 1 : 2;
 
-  const stopCamera = useCallback(() => {
+  const stopAllTimers = useCallback(() => {
     if (recordTimerRef.current) {
       clearInterval(recordTimerRef.current);
       recordTimerRef.current = null;
     }
+    if (handsFreeTimerRef.current) {
+      clearInterval(handsFreeTimerRef.current);
+      handsFreeTimerRef.current = null;
+    }
+    setCountdown(null);
+    setIsRecording(false);
+  }, []);
+
+  const stopCamera = useCallback(() => {
+    stopAllTimers();
     if (metricsTimerRef.current) {
       clearInterval(metricsTimerRef.current);
       metricsTimerRef.current = null;
     }
-    setIsRecording(false);
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
     }
     setCameraActive(false);
-  }, []);
+  }, [stopAllTimers]);
 
   async function startCamera(nextFacing: "environment" | "user" = facingMode) {
     stopCamera();
     setCameraError(null);
     if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
       setCameraError(
-        "Tu navegador no permite cámara directa aquí. Puedes subir fotos o vídeo desde tu galería."
+        "No se puede abrir la cámara aquí. Puedes subir vídeos o fotos desde tu galería."
       );
       return;
     }
@@ -368,15 +269,11 @@ export function ScanStudio() {
 
       metricsTimerRef.current = setInterval(() => {
         if (!videoRef.current) return;
-        const result = computeFrameMetrics(videoRef.current, prevGrayRef.current);
-        if (result) {
-          prevGrayRef.current = result.gray;
-          setLiveMetrics(result.metrics);
-        }
-      }, 450);
+        setLiveMetrics(measureVideoQuality(videoRef.current));
+      }, 500);
     } catch {
       setCameraError(
-        "No se pudo activar la cámara (revisa los permisos). También puedes subir fotos o un vídeo desde la galería."
+        "No se pudo activar la cámara (revisa permisos). También puedes subir vídeos o fotos abajo."
       );
     }
   }
@@ -387,43 +284,15 @@ export function ScanStudio() {
     };
   }, [stopCamera]);
 
-  const liveInstruction = useMemo(() => {
-    if (captures.length >= recommendedShots) {
-      return "¡Anillo completo! Ya puedes revisar con IA o crear tu modelo 3D.";
-    }
-    if (cameraActive && liveMetrics.lightStatus === "dark") {
-      return "Falta luz: acércate a una ventana o enciende una luz suave.";
-    }
-    if (cameraActive && liveMetrics.focusStatus === "blurry") {
-      return "Imagen algo borrosa: mantén el pulso firme 1 segundo.";
-    }
-    if (cameraActive && liveMetrics.motionStatus === "fast") {
-      return "Vas demasiado rápido: gira más despacio alrededor de la pieza.";
-    }
-    if (captures.length < perRing) {
-      const deg = Math.round((captures.length / perRing) * 360);
-      return `Nivel 1 (altura media) · Toma ${captures.length + 1}/${perRing} (~${deg}°)`;
-    }
-    const idx2 = captures.length - perRing;
-    const deg2 = Math.round((idx2 / perRing) * 360);
-    return `Nivel 2 (desde arriba 45°) · Toma ${idx2 + 1}/${perRing} (~${deg2}°)`;
-  }, [captures.length, recommendedShots, cameraActive, liveMetrics, perRing]);
-
-  function captureSingleFrame(source: "photo" | "video_frame", autoFilterBlur = false) {
+  function captureSingleFrame(source: "photo" | "video_frame", filterBlur = false) {
     const video = videoRef.current;
     if (!video || !video.videoWidth) return;
 
-    const quality = computeFrameMetrics(video, prevGrayRef.current);
-    if (quality) {
-      prevGrayRef.current = quality.gray;
-      setLiveMetrics(quality.metrics);
-      if (autoFilterBlur && (quality.metrics.sharpness < 16 || quality.metrics.motion > 42)) {
-        setSkippedBlurry((n) => n + 1);
-        return;
-      }
-    }
+    const quality = measureVideoQuality(video);
+    setLiveMetrics(quality);
+    if (filterBlur && !quality.focusOk) return;
 
-    const scale = Math.min(1, 900 / Math.max(video.videoWidth, video.videoHeight));
+    const scale = Math.min(1, 960 / Math.max(video.videoWidth, video.videoHeight));
     const canvas = document.createElement("canvas");
     canvas.width = Math.round(video.videoWidth * scale);
     canvas.height = Math.round(video.videoHeight * scale);
@@ -431,107 +300,128 @@ export function ScanStudio() {
     if (!ctx) return;
 
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
+    const dataUrl = canvas.toDataURL("image/jpeg", 0.86);
 
     setCaptures((prev) => {
-      if (prev.length >= 24) return prev;
-      const idx = prev.length;
-      const level: 1 | 2 = idx < perRing ? 1 : 2;
-      const sector = idx < perRing ? idx : idx - perRing;
-      const deg = Math.round((sector / perRing) * 360);
+      if (prev.length >= 40) return prev;
       return [
         ...prev,
         {
           id: `cap-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           dataUrl,
           source,
-          angleHint: `N${level} · ${deg}°`,
-          ringLevel: level,
-          sectorIndex: sector,
-          sharpnessScore: quality?.metrics.sharpness ?? 60,
+          angleHint: `Toma ${prev.length + 1}`,
+          sharpnessScore: quality.sharpness,
           createdAt: Date.now(),
         },
       ];
     });
   }
 
-  function handleVideoToggle() {
-    if (isRecording) {
-      if (recordTimerRef.current) {
-        clearInterval(recordTimerRef.current);
-        recordTimerRef.current = null;
-      }
-      setIsRecording(false);
-      return;
-    }
-
-    setSkippedBlurry(0);
+  function startRecordingLoop(autoStopAfterMs?: number) {
     setIsRecording(true);
     captureSingleFrame("video_frame", false);
+    const startedAt = Date.now();
+
     recordTimerRef.current = setInterval(() => {
+      if (autoStopAfterMs && Date.now() - startedAt >= autoStopAfterMs) {
+        stopAllTimers();
+        return;
+      }
       setCaptures((current) => {
-        if (current.length >= 24) {
-          if (recordTimerRef.current) {
-            clearInterval(recordTimerRef.current);
-            recordTimerRef.current = null;
-          }
-          setIsRecording(false);
+        if (current.length >= 40) {
+          stopAllTimers();
           return current;
         }
         return current;
       });
       captureSingleFrame("video_frame", true);
-    }, 650);
+    }, 700);
+  }
+
+  function handleHandsFreeStart() {
+    if (isRecording || countdown !== null) {
+      stopAllTimers();
+      return;
+    }
+    let sec = 3;
+    setCountdown(sec);
+    handsFreeTimerRef.current = setInterval(() => {
+      sec -= 1;
+      if (sec <= 0) {
+        if (handsFreeTimerRef.current) {
+          clearInterval(handsFreeTimerRef.current);
+          handsFreeTimerRef.current = null;
+        }
+        setCountdown(null);
+        startRecordingLoop(8500);
+      } else {
+        setCountdown(sec);
+      }
+    }, 1000);
+  }
+
+  function handleVideoToggle() {
+    if (isRecording) {
+      stopAllTimers();
+      return;
+    }
+    startRecordingLoop();
   }
 
   async function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const files = Array.from(e.target.files || []);
+    e.target.value = "";
     if (files.length === 0) return;
+
+    setUploadingFiles(true);
     setStatusError(null);
 
-    const newItems: CapturedMedia[] = [];
-    for (const file of files) {
-      try {
-        if (file.type.startsWith("video/")) {
-          const frames = await extractFramesFromVideoFile(file, 12);
-          frames.forEach((dataUrl, idx) => {
-            const totalIdx = captures.length + newItems.length;
-            const level: 1 | 2 = totalIdx < perRing ? 1 : 2;
-            const sector = totalIdx < perRing ? totalIdx : totalIdx - perRing;
-            newItems.push({
-              id: `vid-${Date.now()}-${idx}`,
-              dataUrl,
-              source: "video_frame",
-              angleHint: `N${level} · ${Math.round((sector / perRing) * 360)}°`,
-              ringLevel: level,
-              sectorIndex: sector,
-              createdAt: Date.now(),
+    try {
+      const added: CapturedMedia[] = [];
+      for (const file of files) {
+        try {
+          if (file.type.startsWith("video/")) {
+            const frames = await extractFramesFromVideoFile(file, 8);
+            frames.forEach((dataUrl, idx) => {
+              added.push({
+                id: `vid-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+                dataUrl,
+                source: "video_frame",
+                angleHint: `Vídeo`,
+                createdAt: Date.now(),
+              });
             });
-          });
-        } else if (file.type.startsWith("image/")) {
-          const dataUrl = await fileToCompressedDataUrl(file);
-          if (dataUrl) {
-            const totalIdx = captures.length + newItems.length;
-            const level: 1 | 2 = totalIdx < perRing ? 1 : 2;
-            const sector = totalIdx < perRing ? totalIdx : totalIdx - perRing;
-            newItems.push({
-              id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-              dataUrl,
-              source: "upload",
-              angleHint: `N${level} · ${Math.round((sector / perRing) * 360)}°`,
-              ringLevel: level,
-              sectorIndex: sector,
-              createdAt: Date.now(),
-            });
+          } else if (file.type.startsWith("image/")) {
+            const dataUrl = await fileToCompressedDataUrl(file);
+            if (dataUrl) {
+              added.push({
+                id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                dataUrl,
+                source: "upload",
+                angleHint: `Foto`,
+                createdAt: Date.now(),
+              });
+            }
           }
+        } catch {
+          setStatusError(
+            "Uno de los vídeos o fotos no se pudo leer. Prueba con otro formato (MP4/MOV/JPG)."
+          );
         }
-      } catch {
-        setStatusError("Alguno de los archivos no se pudo leer. Prueba con JPG, PNG o MP4.");
       }
-    }
 
-    setCaptures((prev) => [...prev, ...newItems].slice(0, 24));
-    e.target.value = "";
+      if (added.length > 0) {
+        setCaptures((prev) =>
+          [...prev, ...added].slice(0, 40).map((item, i) => ({
+            ...item,
+            angleHint: `Toma ${i + 1}`,
+          }))
+        );
+      }
+    } finally {
+      setUploadingFiles(false);
+    }
   }
 
   async function handleAnalyzeWithAI() {
@@ -539,7 +429,6 @@ export function ScanStudio() {
     setAnalyzing(true);
     setStatusError(null);
     try {
-      // Sample up to 8 evenly distributed shots across the scan
       const step = Math.max(1, Math.floor(captures.length / 8));
       const sampled = captures.filter((_, i) => i % step === 0).slice(0, 8);
 
@@ -550,8 +439,8 @@ export function ScanStudio() {
           category,
           totalCaptures: captures.length,
           targetCaptures: recommendedShots,
-          ring1Count,
-          ring2Count,
+          ring1Count: Math.min(captures.length, Math.ceil(recommendedShots / 2)),
+          ring2Count: Math.max(0, captures.length - Math.ceil(recommendedShots / 2)),
           images: sampled.map((c) => ({
             dataUrl: c.dataUrl,
             angleHint: c.angleHint,
@@ -561,7 +450,7 @@ export function ScanStudio() {
       const data = (await res.json()) as ScanAnalysisResult;
       setAnalysis(data);
     } catch {
-      setStatusError("No se pudo contactar con la IA para revisar. Puedes añadir más tomas o continuar.");
+      setStatusError("No se pudo revisar con IA ahora. Puedes crear el modelo directamente.");
     } finally {
       setAnalyzing(false);
     }
@@ -602,11 +491,13 @@ export function ScanStudio() {
         providerUsed: data.providerUsed || "local_gemini",
         aiSummary:
           data.aiSummary ||
-          "Escaneo optimizado con IA y listo para ajustar en el editor 3D.",
+          "Pieza recortada en 3D sin fondo alrededor, lista para ajustar e imprimir.",
         aiMarketingCopy: data.aiMarketingCopy,
         editorParams: {
           ...DEFAULT_EDITOR_PARAMS,
           ...(data.recommendedParams || {}),
+          meshStyle: "isolated",
+          plinthShape: "none",
         },
       };
 
@@ -633,12 +524,12 @@ export function ScanStudio() {
           Volver
         </Link>
         <span className="font-[family-name:var(--font-jetbrains-mono)] text-xs font-bold uppercase tracking-wider">
-          ESCANEO GUIADO 360°
+          ESCANEO FÁCIL 3D
         </span>
       </header>
 
       {/* Step 1: Category & Name */}
-      <section className="tactile-card animate-fade-up rounded-2xl p-4">
+      <section className="tactile-card rounded-2xl p-4">
         <label className="block font-[family-name:var(--font-space-grotesk)] text-xs font-bold uppercase tracking-wider text-zinc-600">
           1. ¿Qué vas a escanear?
         </label>
@@ -652,7 +543,13 @@ export function ScanStudio() {
                 type="button"
                 onClick={() => {
                   setCategory(key);
-                  setProjectName(`Escaneo ${CATEGORY_LABELS[key].label.split(" ")[0]}`);
+                  const defaults: Record<ScanCategory, string> = {
+                    face: "Escaneo Rostro",
+                    body: "Escaneo Persona",
+                    body_part: "Escaneo Mano",
+                    object: "Escaneo Objeto",
+                  };
+                  setProjectName(defaults[key]);
                 }}
                 className={`flex items-center gap-1.5 rounded-xl border-2 border-[#18181B] px-2.5 py-2.5 text-left text-[11px] font-bold leading-tight transition-colors ${
                   selected
@@ -672,88 +569,71 @@ export function ScanStudio() {
             htmlFor="project-name"
             className="block text-xs font-semibold text-zinc-700"
           >
-            Nombre de la pieza
+            Nombre del modelo
           </label>
           <input
             id="project-name"
             type="text"
             value={projectName}
             onChange={(e) => setProjectName(e.target.value)}
-            placeholder="Ej: Busto de papá, Mano, Figura..."
+            placeholder="Ej: Mi mano, Busto, Figura..."
             className="mt-1 w-full rounded-xl border-2 border-[#18181B] bg-white px-3 py-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#FF551A]"
           />
         </div>
       </section>
 
-      {/* Visual Guide + Progress Bar */}
-      <section className="mt-4 overflow-hidden rounded-2xl border-2 border-[#18181B] bg-[#FDFBF7] p-3">
-        <div className="flex items-center gap-3">
-          <img
-            src="/assets/scan-guide.jpg"
-            alt="Guía visual de escaneo 360"
-            className="h-14 w-20 shrink-0 rounded-lg border border-[#18181B] object-cover"
-          />
-          <div className="flex-1 text-xs leading-snug">
-            <div className="flex items-center justify-between font-bold">
-              <span>{catInfo.label}</span>
-              <span className="font-[family-name:var(--font-jetbrains-mono)] text-[#FF551A]">
-                {captures.length}/{recommendedShots}
-              </span>
-            </div>
-            <p className="mt-0.5 text-[11px] text-zinc-600">{catInfo.subtitle}</p>
-            <div className="mt-2 h-2 w-full overflow-hidden rounded-full border border-[#18181B] bg-[#E9E4D8]">
-              <div
-                className={`h-full transition-all duration-300 ${
-                  progressPct >= 100 ? "bg-[#00AE42]" : "bg-[#FF551A]"
-                }`}
-                style={{ width: `${progressPct}%` }}
-              />
-            </div>
-          </div>
-        </div>
-      </section>
+      {/* Helpful tip banner */}
+      <div className="mt-3 rounded-2xl border-2 border-[#18181B] bg-[#FDFBF7] px-3.5 py-2.5 text-xs leading-snug text-zinc-700">
+        <strong className="text-[#FF551A]">Truco para manos y objetos:</strong> usa{" "}
+        <strong>Manos libres (3s)</strong>, apoya el móvil sobre la mesa con fondo liso y gira tu mano despacio delante de la cámara.
+      </div>
 
-      {/* Step 2: Guided Live Camera / Upload */}
-      <section className="tactile-card mt-4 overflow-hidden rounded-2xl p-4">
-        <div className="flex items-center justify-between">
+      {/* Step 2: Camera & Unlimited Upload */}
+      <section className="tactile-card mt-3 overflow-hidden rounded-2xl p-4">
+        <div className="flex items-center justify-between gap-2">
           <span className="font-[family-name:var(--font-space-grotesk)] text-xs font-bold uppercase tracking-wider text-zinc-600">
-            2. Cámara guiada 360°
+            2. Graba o sube vídeos
           </span>
-          <div className="flex rounded-lg border-2 border-[#18181B] bg-[#F3F0E8] p-0.5 text-xs font-bold">
-            <button
-              type="button"
-              onClick={() => setCaptureMode("photo")}
-              className={`rounded-md px-2.5 py-1 ${
-                captureMode === "photo" ? "bg-[#18181B] text-white" : ""
-              }`}
-            >
-              Foto paso a paso
-            </button>
-            <button
-              type="button"
-              onClick={() => setCaptureMode("video")}
-              className={`rounded-md px-2.5 py-1 ${
-                captureMode === "video" ? "bg-[#18181B] text-white" : ""
-              }`}
-            >
-              Vídeo 360°
-            </button>
-          </div>
+          <span className="font-[family-name:var(--font-jetbrains-mono)] text-xs font-bold text-[#00AE42]">
+            {captures.length} tomas listas
+          </span>
         </div>
 
-        {/* Live Instruction Banner */}
-        <div className="mt-2.5 flex items-center gap-2 rounded-xl border-2 border-[#18181B] bg-[#F3F0E8] px-3 py-2 text-xs font-semibold">
-          <span
-            className={`h-2.5 w-2.5 shrink-0 rounded-full ${
-              captures.length >= recommendedShots
-                ? "bg-[#00AE42]"
-                : "bg-[#FF551A] animate-pulse"
+        {/* Mode selector */}
+        <div className="mt-2.5 grid grid-cols-3 gap-1 rounded-xl border-2 border-[#18181B] bg-[#F3F0E8] p-1 text-[11px] font-bold">
+          <button
+            type="button"
+            onClick={() => setCaptureMode("handsfree")}
+            className={`flex items-center justify-center gap-1 rounded-lg py-1.5 ${
+              captureMode === "handsfree" ? "bg-[#FF551A] text-white" : ""
             }`}
-          />
-          <span>{liveInstruction}</span>
+          >
+            <Timer className="h-3.5 w-3.5" />
+            Manos libres
+          </button>
+          <button
+            type="button"
+            onClick={() => setCaptureMode("video")}
+            className={`flex items-center justify-center gap-1 rounded-lg py-1.5 ${
+              captureMode === "video" ? "bg-[#18181B] text-white" : ""
+            }`}
+          >
+            <Film className="h-3.5 w-3.5" />
+            Vídeo
+          </button>
+          <button
+            type="button"
+            onClick={() => setCaptureMode("photo")}
+            className={`flex items-center justify-center gap-1 rounded-lg py-1.5 ${
+              captureMode === "photo" ? "bg-[#18181B] text-white" : ""
+            }`}
+          >
+            <Camera className="h-3.5 w-3.5" />
+            Foto
+          </button>
         </div>
 
-        {/* Camera viewport with 360 Sector Ring & Silhouette HUD */}
+        {/* Camera viewport */}
         <div className="relative mt-3 aspect-[4/3] w-full overflow-hidden rounded-xl border-2 border-[#18181B] bg-[#18181B]">
           <video
             ref={videoRef}
@@ -762,27 +642,31 @@ export function ScanStudio() {
             className={`h-full w-full object-cover ${cameraActive ? "block" : "hidden"}`}
           />
 
-          <SectorRingHud
-            totalSectors={recommendedShots}
-            coveredCount={captures.length}
-            ringLevel={currentRingLevel}
-            category={category}
-            isRecording={isRecording}
-          />
+          {/* Clean framing box */}
+          <div className="pointer-events-none absolute inset-6 rounded-2xl border-2 border-dashed border-white/60" />
+
+          {countdown !== null && (
+            <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-black/55 text-white">
+              <span className="font-[family-name:var(--font-space-grotesk)] text-6xl font-bold text-[#FF551A]">
+                {countdown}
+              </span>
+              <span className="mt-1 text-xs font-bold">Coloca tu mano o pieza...</span>
+            </div>
+          )}
 
           {!cameraActive && (
             <div className="relative z-10 flex h-full flex-col items-center justify-center gap-2.5 bg-[#18181B]/75 p-4 text-center text-white">
               <Camera className="h-9 w-9 text-[#FF551A]" />
               <p className="max-w-[260px] text-xs text-zinc-200">
                 {cameraError ||
-                  "Activa la cámara para ver el anillo 360° en vivo, los medidores de luz/enfoque y completar los 2 niveles de altura."}
+                  "Activa la cámara (frontal para manos/rostro o trasera para objetos)."}
               </p>
               <button
                 type="button"
                 onClick={() => startCamera(facingMode)}
                 className="tactile-btn-sm rounded-xl bg-[#FF551A] px-4 py-2 text-xs font-bold text-white"
               >
-                Activar cámara guiada
+                Activar cámara
               </button>
             </div>
           )}
@@ -796,35 +680,19 @@ export function ScanStudio() {
                   setFacingMode(next);
                   startCamera(next);
                 }}
-                className="absolute right-2.5 top-2.5 z-10 rounded-lg border-2 border-[#18181B] bg-[#FDFBF7]/90 p-2 text-[#18181B]"
+                className="absolute right-2.5 top-2.5 z-10 flex items-center gap-1 rounded-lg border-2 border-[#18181B] bg-[#FDFBF7]/95 px-2 py-1.5 text-[10px] font-bold text-[#18181B]"
                 title="Cambiar cámara frontal/trasera"
               >
-                <RefreshCw className="h-4 w-4" />
+                <RefreshCw className="h-3.5 w-3.5" />
+                {facingMode === "user" ? "Frontal" : "Trasera"}
               </button>
 
-              {/* Live Quality Meters */}
-              <div className="absolute bottom-2 left-2 right-2 z-10 flex items-center justify-between gap-1.5 rounded-lg border border-white/25 bg-black/65 px-2.5 py-1 text-[10px] font-bold text-white backdrop-blur-xs">
-                <span className="flex items-center gap-1">
-                  <Sun className="h-3 w-3 text-[#FFB800]" />
-                  {liveMetrics.lightStatus === "ok"
-                    ? "Luz OK"
-                    : liveMetrics.lightStatus === "dark"
-                    ? "Poca luz"
-                    : "Mucha luz"}
+              <div className="absolute bottom-2 left-2 right-2 z-10 flex items-center justify-between rounded-lg bg-black/65 px-3 py-1 text-[10px] font-bold text-white">
+                <span className={liveMetrics.lightOk ? "text-[#00AE42]" : "text-amber-300"}>
+                  {liveMetrics.lightLabel}
                 </span>
-                <span
-                  className={
-                    liveMetrics.focusStatus === "ok" ? "text-[#00AE42]" : "text-amber-300"
-                  }
-                >
-                  {liveMetrics.focusStatus === "ok" ? "Enfoque nítido" : "Algo borroso"}
-                </span>
-                <span>
-                  {liveMetrics.motionStatus === "fast"
-                    ? "Más despacio"
-                    : liveMetrics.motionStatus === "steady"
-                    ? "Giro ideal"
-                    : "Quieto"}
+                <span className={liveMetrics.focusOk ? "text-[#00AE42]" : "text-amber-300"}>
+                  {liveMetrics.focusLabel}
                 </span>
               </div>
             </>
@@ -833,88 +701,120 @@ export function ScanStudio() {
           {isRecording && (
             <div className="absolute left-2.5 top-2.5 z-10 flex items-center gap-1.5 rounded-full border border-white bg-red-600 px-2.5 py-1 text-[11px] font-bold text-white">
               <span className="h-2 w-2 animate-ping rounded-full bg-white" />
-              Auto-captura ({captures.length}/24)
+              Grabando... ({captures.length})
             </div>
           )}
         </div>
 
-        {skippedBlurry > 0 && (
-          <p className="mt-2 flex items-center gap-1 text-[11px] font-medium text-amber-700">
-            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-            Descartados {skippedBlurry} fotogramas movidos automáticamente para no estropear el 3D.
-          </p>
-        )}
-
         {/* Camera Action Buttons */}
-        <div className="mt-3 grid grid-cols-2 gap-2">
+        <div className="mt-3 flex flex-col gap-2">
           {cameraActive ? (
-            captureMode === "photo" ? (
+            captureMode === "handsfree" ? (
               <button
                 type="button"
-                onClick={() => captureSingleFrame("photo", false)}
-                disabled={captures.length >= 24}
-                className="tactile-btn flex items-center justify-center gap-2 rounded-xl bg-[#FF551A] py-3 text-sm font-bold text-white disabled:opacity-50"
+                onClick={handleHandsFreeStart}
+                className={`tactile-btn flex w-full items-center justify-center gap-2 rounded-xl py-3.5 text-sm font-bold text-white ${
+                  isRecording || countdown !== null ? "bg-red-600" : "bg-[#FF551A]"
+                }`}
               >
-                <Camera className="h-4 w-4" />
-                Capturar sector ({captures.length + 1})
+                {isRecording || countdown !== null ? (
+                  <>
+                    <Square className="h-4 w-4" />
+                    Detener manos libres
+                  </>
+                ) : (
+                  <>
+                    <Timer className="h-4 w-4" />
+                    Empezar en 3s (Manos libres)
+                  </>
+                )}
               </button>
-            ) : (
+            ) : captureMode === "video" ? (
               <button
                 type="button"
                 onClick={handleVideoToggle}
-                className={`tactile-btn flex items-center justify-center gap-2 rounded-xl py-3 text-sm font-bold text-white ${
+                className={`tactile-btn flex w-full items-center justify-center gap-2 rounded-xl py-3.5 text-sm font-bold text-white ${
                   isRecording ? "bg-red-600" : "bg-[#FF551A]"
                 }`}
               >
                 {isRecording ? <Square className="h-4 w-4" /> : <Film className="h-4 w-4" />}
-                {isRecording ? "Parar vídeo 360°" : "Iniciar giro 360°"}
+                {isRecording ? "Parar vídeo" : "Grabar vídeo"}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => captureSingleFrame("photo", false)}
+                disabled={captures.length >= 40}
+                className="tactile-btn flex w-full items-center justify-center gap-2 rounded-xl bg-[#FF551A] py-3.5 text-sm font-bold text-white disabled:opacity-50"
+              >
+                <Camera className="h-4 w-4" />
+                Hacer foto ({captures.length + 1})
               </button>
             )
           ) : (
             <button
               type="button"
               onClick={() => startCamera(facingMode)}
-              className="tactile-btn-sm flex items-center justify-center gap-2 rounded-xl bg-[#FDFBF7] py-3 text-xs font-bold"
+              className="tactile-btn-sm flex w-full items-center justify-center gap-2 rounded-xl bg-[#FDFBF7] py-3 text-xs font-bold"
             >
               <Camera className="h-4 w-4 text-[#FF551A]" />
-              Usar cámara
+              Activar cámara ({facingMode === "user" ? "Frontal" : "Trasera"})
             </button>
           )}
 
-          <label className="tactile-btn-sm flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#F3F0E8] py-3 text-xs font-bold">
+          {/* Always-available button to append MORE videos or photos */}
+          <label className="tactile-btn-sm flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#F3F0E8] py-3 text-xs font-bold">
             <ImagePlus className="h-4 w-4 text-[#18181B]" />
-            Subir fotos/vídeo
+            {uploadingFiles
+              ? "Extrayendo tomas del vídeo..."
+              : captures.length > 0
+              ? "Añadir más vídeos o fotos"
+              : "Subir vídeos o fotos de la galería"}
             <input
               type="file"
               accept="image/*,video/*"
               multiple
+              disabled={uploadingFiles}
               onChange={handleFileUpload}
               className="hidden"
             />
           </label>
         </div>
 
+        {/* Progress Bar */}
+        <div className="mt-3">
+          <div className="h-2 w-full overflow-hidden rounded-full border border-[#18181B] bg-[#E9E4D8]">
+            <div
+              className={`h-full transition-all duration-300 ${
+                progressPct >= 100 ? "bg-[#00AE42]" : "bg-[#FF551A]"
+              }`}
+              style={{ width: `${progressPct}%` }}
+            />
+          </div>
+          <p className="mt-1 text-[11px] text-zinc-600">
+            {captures.length >= recommendedShots
+              ? "¡Perfecto! Tienes tomas de sobra. Puedes añadir otro vídeo si quieres o crear el 3D."
+              : `Recomendado: al menos ${recommendedShots} tomas o 1–2 vídeos cortos.`}
+          </p>
+        </div>
+
         {/* Captured Thumbnails */}
         {captures.length > 0 && (
-          <div className="mt-4">
+          <div className="mt-3">
             <div className="mb-2 flex items-center justify-between text-xs font-bold">
-              <span>
-                Capturas ({captures.length}/24) · N1: {ring1Count}/{perRing} · N2:{" "}
-                {ring2Count}/{perRing}
-              </span>
+              <span>Capturas guardadas ({captures.length}/40)</span>
               <button
                 type="button"
                 onClick={() => {
                   setCaptures([]);
                   setAnalysis(null);
-                  setSkippedBlurry(0);
                 }}
                 className="text-red-600 underline"
               >
                 Vaciar
               </button>
             </div>
-            <div className="grid grid-cols-4 gap-2">
+            <div className="grid grid-cols-5 gap-1.5">
               {captures.map((cap, idx) => (
                 <div
                   key={cap.id}
@@ -930,14 +830,11 @@ export function ScanStudio() {
                     onClick={() =>
                       setCaptures((prev) => prev.filter((item) => item.id !== cap.id))
                     }
-                    className="absolute right-1 top-1 rounded bg-[#18181B]/80 p-1 text-white"
+                    className="absolute right-0.5 top-0.5 rounded bg-[#18181B]/80 p-0.5 text-white"
                     title="Borrar toma"
                   >
-                    <Trash2 className="h-3 w-3" />
+                    <Trash2 className="h-2.5 w-2.5" />
                   </button>
-                  <span className="absolute bottom-0 left-0 right-0 bg-[#18181B]/80 px-1 py-0.5 text-center font-[family-name:var(--font-jetbrains-mono)] text-[8px] font-bold text-white">
-                    {cap.angleHint}
-                  </span>
                 </div>
               ))}
             </div>
@@ -955,7 +852,7 @@ export function ScanStudio() {
             className="tactile-btn-sm flex w-full items-center justify-center gap-2 rounded-xl bg-[#FDFBF7] py-3 text-sm font-bold text-[#18181B] disabled:opacity-60"
           >
             <Sparkles className="h-4 w-4 text-[#FF551A]" />
-            {analyzing ? "Gemini evaluando cobertura 360°..." : "Comprobar cobertura con IA"}
+            {analyzing ? "IA revisando calidad..." : "Revisar tomas con IA (opcional)"}
           </button>
         )}
 
@@ -969,31 +866,16 @@ export function ScanStudio() {
                   }`}
                 />
                 <span className="font-[family-name:var(--font-space-grotesk)] text-sm font-bold">
-                  Puntuación de escaneo: {analysis.score}/100
+                  Puntuación: {analysis.score}/100
                 </span>
               </div>
               <span className="rounded-full border border-[#18181B] bg-[#F3F0E8] px-2 py-0.5 text-[10px] font-bold">
                 {analysis.source === "gemini" ? "Gemini IA" : "Asistente"}
               </span>
             </div>
-
             <p className="mt-2 text-xs leading-relaxed text-zinc-800">
               {analysis.guidanceMessage}
             </p>
-
-            {analysis.missingAngles.length > 0 && (
-              <p className="mt-2 text-xs font-semibold text-[#FF551A]">
-                Recomendado añadir: {analysis.missingAngles.join(", ")}
-              </p>
-            )}
-
-            {analysis.tips.length > 0 && (
-              <ul className="mt-2 space-y-1 text-[11px] text-zinc-600">
-                {analysis.tips.map((tip, i) => (
-                  <li key={i}>• {tip}</li>
-                ))}
-              </ul>
-            )}
           </div>
         )}
 
@@ -1006,17 +888,15 @@ export function ScanStudio() {
         <button
           type="button"
           onClick={handleBuildModel}
-          disabled={captures.length === 0 || generating}
+          disabled={captures.length === 0 || generating || uploadingFiles}
           className="tactile-btn flex w-full items-center justify-center gap-2 rounded-xl bg-[#00AE42] py-4 font-[family-name:var(--font-space-grotesk)] text-base font-bold text-white disabled:cursor-not-allowed disabled:opacity-50"
         >
           <Box className="h-5 w-5" />
           {generating
-            ? "Analizando ángulos y generando 3D..."
+            ? "Recortando fondo y creando 3D..."
             : captures.length === 0
-            ? "Haz o sube tomas para empezar"
-            : captures.length < 4
-            ? `Crear modelo 3D (${captures.length} tomas — mejor ≥ 6)`
-            : `Crear modelo 3D con ${captures.length} tomas`}
+            ? "Graba o sube un vídeo primero"
+            : `Crear modelo 3D (${captures.length} tomas)`}
         </button>
       </section>
     </div>

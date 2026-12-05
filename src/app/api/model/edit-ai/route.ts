@@ -8,6 +8,7 @@ import {
   FILAMENT_SWATCHES,
   type BambuPrinterModel,
   type EditorParams,
+  type MeshStyle,
   type PlinthShape,
   type ScanCategory,
 } from "@/types/project";
@@ -31,6 +32,11 @@ function sanitizePatch(raw: Record<string, unknown>): Partial<EditorParams> {
   if (typeof raw.clipLeftPct === "number") patch.clipLeftPct = clamp(Math.round(raw.clipLeftPct), 0, 35);
   if (typeof raw.clipRightPct === "number") patch.clipRightPct = clamp(Math.round(raw.clipRightPct), 0, 35);
   if (typeof raw.clipBackPct === "number") patch.clipBackPct = clamp(Math.round(raw.clipBackPct), 0, 75);
+  if (typeof raw.bgThreshold === "number") patch.bgThreshold = clamp(Number(raw.bgThreshold.toFixed(2)), 0.08, 0.65);
+
+  if (typeof raw.meshStyle === "string" && (raw.meshStyle === "isolated" || raw.meshStyle === "relief")) {
+    patch.meshStyle = raw.meshStyle as MeshStyle;
+  }
 
   if (typeof raw.rotXDeg === "number") patch.rotXDeg = clamp(Math.round(raw.rotXDeg), -180, 180);
   if (typeof raw.rotYDeg === "number") patch.rotYDeg = clamp(Math.round(raw.rotYDeg), -180, 180);
@@ -75,17 +81,22 @@ function keywordFallbackEdit(instruction: string, current: EditorParams): {
   const patch: Partial<EditorParams> = {};
   const notes: string[] = [];
 
+  if (txt.includes("fondo") || txt.includes("solo") || txt.includes("sobr")) {
+    patch.meshStyle = "isolated";
+    patch.bgThreshold = clamp((current.bgThreshold || 0.24) + 0.08, 0.08, 0.65);
+    notes.push("recorte de fondo reforzado");
+  }
   if (txt.includes("suav")) {
     patch.smoothingPasses = clamp((current.smoothingPasses || 2) + 2, 1, 6);
     notes.push("suavizado aumentado");
   }
   if (txt.includes("detall") || txt.includes("relieve") || txt.includes("profund")) {
-    patch.depthScaleMm = clamp((current.depthScaleMm || 22) + 6, 10, 42);
+    patch.depthScaleMm = clamp((current.depthScaleMm || 26) + 6, 10, 42);
     patch.detailBoost = 1.3;
     notes.push("relieve y detalle reforzados");
   }
   if (txt.includes("aplan") || txt.includes("base") || txt.includes("recort")) {
-    patch.clipBottomPct = 12;
+    patch.clipBottomPct = 10;
     patch.posYMm = 0;
     notes.push("base inferior recortada y apoyada");
   }
@@ -117,11 +128,11 @@ function keywordFallbackEdit(instruction: string, current: EditorParams): {
   }
 
   if (Object.keys(patch).length === 0) {
+    patch.meshStyle = "isolated";
     patch.smoothingPasses = 3;
-    patch.clipBottomPct = 10;
     patch.posXMm = 0;
     patch.posZMm = 0;
-    notes.push("suavizado equilibrado, base recortada y centrado");
+    notes.push("objeto aislado, suavizado equilibrado y centrado");
   }
 
   return {
@@ -159,6 +170,7 @@ ${JSON.stringify(currentParams)}
 Colores disponibles de filamento: ${paletteStr}
 Impresoras válidas: "A1_MINI", "A1", "P1S", "X1C", "H2D"
 Peanas válidas: "none", "circle", "square", "beveled"
+Estilos de malla: "isolated" (objeto 3D exento sin placa de fondo) | "relief" (con placa trasera)
 
 Instrucción del usuario: "${instruction}"
 
@@ -170,6 +182,8 @@ Devuelve ÚNICAMENTE un JSON válido con las claves que deban cambiar dentro de 
     "clipLeftPct": 0..35,
     "clipRightPct": 0..35,
     "clipBackPct": 0..75,
+    "bgThreshold": 0.08..0.65,
+    "meshStyle": "isolated|relief",
     "rotXDeg": -180..180,
     "rotYDeg": -180..180,
     "rotZDeg": -180..180,

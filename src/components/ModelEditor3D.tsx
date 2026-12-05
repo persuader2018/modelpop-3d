@@ -23,7 +23,8 @@ import { getProject, saveProject } from "@/lib/storage";
 import { calculatePrintStats } from "@/lib/three/exporters";
 import {
   buildPrintableMesh,
-  extractHeightFieldFromImage,
+  extractSubjectFieldsFromImage,
+  type SubjectFields,
 } from "@/lib/three/meshBuilder";
 import {
   BAMBU_PRINTERS,
@@ -51,61 +52,53 @@ const ONE_TAP_PRESETS: Array<{
   note: string;
 }> = [
   {
-    label: "Suavizar rostro",
-    patch: { smoothingPasses: 4, detailBoost: 0.95, depthScaleMm: 22 },
-    note: "Suavizado nivel 4 aplicado para borrar rugosidades del escaneo.",
+    label: "Recortar más fondo",
+    patch: { meshStyle: "isolated", bgThreshold: 0.32, plinthShape: "none" },
+    note: "Recorte de silueta reforzado para dejar solo el objeto en 3D.",
+  },
+  {
+    label: "Suavizar superficie",
+    patch: { smoothingPasses: 4, detailBoost: 1.0, depthScaleMm: 26 },
+    note: "Suavizado nivel 4 aplicado para pulir la superficie.",
   },
   {
     label: "Aplanar y centrar",
     patch: {
-      clipBottomPct: 12,
+      clipBottomPct: 8,
       rotXDeg: 0,
       rotZDeg: 0,
       posXMm: 0,
       posYMm: 0,
       posZMm: 0,
     },
-    note: "Base inferior aplanada (12%) y pieza centrada sobre la placa.",
+    note: "Base inferior nivelada y pieza centrada sobre la cama.",
   },
   {
-    label: "Estilo escultura",
-    patch: {
-      plinthShape: "beveled",
-      plinthHeightMm: 12,
-      baseColor: "#EFECE4",
-      accentColor: "#2A2B2E",
-      depthScaleMm: 28,
-      detailBoost: 1.25,
-    },
-    note: "Acabado escultura con peana biselada grafito y relieve marcado.",
-  },
-  {
-    label: "Optimizar A1 mini",
+    label: "Blanco A1 mini",
     patch: {
       printerModel: "A1_MINI",
       targetHeightMm: 110,
+      baseColor: "#FFFFFF",
+      plinthShape: "none",
       posXMm: 0,
       posYMm: 0,
       posZMm: 0,
     },
-    note: "Tamaño adaptado a 110 mm para la cama de Bambu Lab A1 mini.",
+    note: "Pieza en Blanco Puro a 110 mm lista para Bambu Lab A1 mini.",
   },
 ];
 
 export function ModelEditor3D({ projectId }: { projectId: string }) {
   const [project, setProject] = useState<ModelProject | null>(null);
   const [loading, setLoading] = useState(true);
-  const [heightField, setHeightField] = useState<Float32Array | null>(null);
-  const [activeTab, setActiveTab] = useState<EditorTab>("ai");
+  const [subjectFields, setSubjectFields] = useState<SubjectFields | null>(null);
+  const [activeTab, setActiveTab] = useState<EditorTab>("clip");
   const [wireframe, setWireframe] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
   const [amsTarget, setAmsTarget] = useState<"base" | "accent">("base");
 
-  // Undo history stack
   const [history, setHistory] = useState<EditorParams[]>([]);
-
-  // AI Text editing state
   const [aiPrompt, setAiPrompt] = useState("");
   const [aiApplying, setAiApplying] = useState(false);
   const [aiMessage, setAiMessage] = useState<string | null>(null);
@@ -117,8 +110,8 @@ export function ModelEditor3D({ projectId }: { projectId: string }) {
         if (!active) return;
         setProject(found);
         if (found) {
-          const field = await extractHeightFieldFromImage(found.heroImageDataUrl);
-          if (active) setHeightField(field);
+          const fields = await extractSubjectFieldsFromImage(found.heroImageDataUrl);
+          if (active) setSubjectFields(fields);
         }
       })
       .finally(() => {
@@ -130,9 +123,9 @@ export function ModelEditor3D({ projectId }: { projectId: string }) {
   }, [projectId]);
 
   const built = useMemo(() => {
-    if (!project || !heightField) return null;
-    return buildPrintableMesh(heightField, project.editorParams);
-  }, [project, heightField]);
+    if (!project || !subjectFields) return null;
+    return buildPrintableMesh(subjectFields, project.editorParams);
+  }, [project, subjectFields]);
 
   useEffect(() => {
     return () => {
@@ -231,7 +224,7 @@ export function ModelEditor3D({ projectId }: { projectId: string }) {
 
   return (
     <div className="flex flex-1 flex-col px-4 pb-8 pt-4">
-      {/* Top Bar with Undo & Print */}
+      {/* Top Bar */}
       <header className="flex items-center justify-between gap-1.5 pb-3">
         <Link
           href="/"
@@ -278,7 +271,7 @@ export function ModelEditor3D({ projectId }: { projectId: string }) {
         </button>
       </header>
 
-      {/* 360° 3D Viewport with Shadows & AI Laser */}
+      {/* 360° 3D Viewport */}
       <ModelViewport3D
         sculptureGeometry={built?.sculptureGeometry ?? null}
         plinthGeometry={built?.plinthGeometry ?? null}
@@ -290,7 +283,7 @@ export function ModelEditor3D({ projectId }: { projectId: string }) {
         onToggleWireframe={() => setWireframe((v) => !v)}
       />
 
-      {/* 6 Tactile Editor Tabs (2 neat rows of 3) */}
+      {/* 6 Tactile Editor Tabs */}
       <nav className="mt-3 grid grid-cols-3 gap-1.5">
         {TABS.map((tab) => {
           const Icon = tab.icon;
@@ -333,7 +326,7 @@ export function ModelEditor3D({ projectId }: { projectId: string }) {
                 rows={2}
                 value={aiPrompt}
                 onChange={(e) => setAiPrompt(e.target.value)}
-                placeholder='Ej: "Suaviza los rasgos, recorta un poco los lados, gíralo 15° y pon peana biselada en terracota"'
+                placeholder='Ej: "Quita más fondo, ponlo en blanco puro, suaviza y gíralo 20°"'
                 className="w-full rounded-xl border-2 border-[#18181B] bg-white px-3 py-2 text-xs font-medium leading-snug focus:outline-none focus:ring-2 focus:ring-[#FF551A]"
               />
               <button
@@ -379,40 +372,76 @@ export function ModelEditor3D({ projectId }: { projectId: string }) {
           <div className="space-y-3.5">
             <div className="flex items-center justify-between gap-2">
               <h3 className="font-[family-name:var(--font-space-grotesk)] text-sm font-bold">
-                Recorte en 6 lados
+                Recorte de fondo y bordes
               </h3>
-              <div className="flex gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => updateParams({ clipBottomPct: 12 })}
-                  className="rounded-lg border border-[#18181B] bg-[#F3F0E8] px-2 py-1 text-[10px] font-bold"
-                >
-                  Aplanar base
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    updateParams({
-                      clipBottomPct: 0,
-                      clipTopPct: 0,
-                      clipLeftPct: 0,
-                      clipRightPct: 0,
-                      clipBackPct: 0,
-                    })
-                  }
-                  className="rounded-lg border border-[#18181B] bg-white px-2 py-1 text-[10px] font-bold"
-                >
-                  Resetear
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  updateParams({
+                    clipBottomPct: 0,
+                    clipTopPct: 0,
+                    clipLeftPct: 0,
+                    clipRightPct: 0,
+                    clipBackPct: 0,
+                    bgThreshold: 0.24,
+                    meshStyle: "isolated",
+                  })
+                }
+                className="rounded-lg border border-[#18181B] bg-white px-2 py-1 text-[10px] font-bold"
+              >
+                Resetear
+              </button>
             </div>
 
+            {/* Mesh style toggle */}
+            <div className="grid grid-cols-2 gap-1.5 rounded-xl border-2 border-[#18181B] bg-[#F3F0E8] p-1 text-[11px] font-bold">
+              <button
+                type="button"
+                onClick={() => updateParams({ meshStyle: "isolated" })}
+                className={`rounded-lg py-1.5 ${
+                  params.meshStyle === "isolated" ? "bg-[#00AE42] text-white" : ""
+                }`}
+              >
+                Objeto solo 3D (sin placa)
+              </button>
+              <button
+                type="button"
+                onClick={() => updateParams({ meshStyle: "relief" })}
+                className={`rounded-lg py-1.5 ${
+                  params.meshStyle === "relief" ? "bg-[#18181B] text-white" : ""
+                }`}
+              >
+                Con placa trasera
+              </button>
+            </div>
+
+            {params.meshStyle === "isolated" && (
+              <div>
+                <div className="mb-1 flex justify-between text-xs font-semibold">
+                  <span>Recorte de fondo (quitar sobrante)</span>
+                  <span className="font-[family-name:var(--font-jetbrains-mono)] text-[#FF551A]">
+                    {Math.round((params.bgThreshold || 0.24) * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={8}
+                  max={62}
+                  value={Math.round((params.bgThreshold || 0.24) * 100)}
+                  onChange={(e) =>
+                    updateParams({ bgThreshold: Number(e.target.value) / 100 })
+                  }
+                  className="studio-range w-full"
+                />
+              </div>
+            )}
+
             {[
-              { key: "clipBottomPct" as const, label: "Inferior (base)", max: 45 },
-              { key: "clipTopPct" as const, label: "Superior", max: 40 },
-              { key: "clipLeftPct" as const, label: "Izquierda", max: 35 },
-              { key: "clipRightPct" as const, label: "Derecha", max: 35 },
-              { key: "clipBackPct" as const, label: "Recorte trasero (grosor)", max: 75 },
+              { key: "clipBottomPct" as const, label: "Recorte inferior (base)", max: 45 },
+              { key: "clipTopPct" as const, label: "Recorte superior", max: 40 },
+              { key: "clipLeftPct" as const, label: "Recorte izquierda", max: 35 },
+              { key: "clipRightPct" as const, label: "Recorte derecha", max: 35 },
+              { key: "clipBackPct" as const, label: "Grosor trasero", max: 75 },
             ].map((item) => (
               <div key={item.key}>
                 <div className="mb-1 flex justify-between text-xs font-semibold">
@@ -460,7 +489,6 @@ export function ModelEditor3D({ projectId }: { projectId: string }) {
               </button>
             </div>
 
-            {/* Quick 90 deg rotation */}
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
@@ -578,7 +606,7 @@ export function ModelEditor3D({ projectId }: { projectId: string }) {
           <div className="space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="font-[family-name:var(--font-space-grotesk)] text-sm font-bold">
-                Filamento y AMS multicolor
+                Colores y filamento AMS
               </h3>
               <div className="flex rounded-lg border border-[#18181B] bg-[#F3F0E8] p-0.5 text-[11px] font-bold">
                 <button
@@ -636,6 +664,23 @@ export function ModelEditor3D({ projectId }: { projectId: string }) {
                 );
               })}
             </div>
+
+            {/* Free custom color picker */}
+            <label className="flex items-center justify-between rounded-xl border-2 border-[#18181B] bg-[#F3F0E8] px-3 py-2 text-xs font-bold">
+              <span>Elegir cualquier color libre:</span>
+              <input
+                type="color"
+                value={amsTarget === "base" ? params.baseColor : params.accentColor}
+                onChange={(e) =>
+                  updateParams(
+                    amsTarget === "base"
+                      ? { baseColor: e.target.value.toUpperCase() }
+                      : { accentColor: e.target.value.toUpperCase() }
+                  )
+                }
+                className="h-7 w-12 cursor-pointer rounded border border-[#18181B] bg-white p-0.5"
+              />
+            </label>
           </div>
         )}
 

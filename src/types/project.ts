@@ -4,6 +4,8 @@ export type BambuPrinterModel = "A1_MINI" | "A1" | "P1S" | "X1C" | "H2D";
 
 export type PlinthShape = "none" | "circle" | "square" | "beveled";
 
+export type MeshStyle = "isolated" | "relief";
+
 export interface BambuPrinterSpec {
   id: BambuPrinterModel;
   name: string;
@@ -29,14 +31,22 @@ export interface FilamentSwatch {
 }
 
 export const FILAMENT_SWATCHES: FilamentSwatch[] = [
+  { id: "white", name: "Blanco Puro", hex: "#FFFFFF", material: "PLA" },
+  { id: "black", name: "Negro Mate", hex: "#141416", material: "PLA Matte" },
+  { id: "gray", name: "Gris Piedra", hex: "#8E949B", material: "PLA" },
+  { id: "skin", name: "Beige Piel", hex: "#E8BE9E", material: "PLA Matte" },
   { id: "ivory", name: "Marfil Mate", hex: "#EFECE4", material: "PLA Matte" },
+  { id: "red", name: "Rojo Vivo", hex: "#DC2626", material: "PLA" },
   { id: "orange", name: "Naranja Estudio", hex: "#FF551A", material: "PLA" },
-  { id: "bambu-green", name: "Verde Bambu", hex: "#00AE42", material: "PLA" },
-  { id: "charcoal", name: "Grafito Mate", hex: "#2A2B2E", material: "PLA Matte" },
-  { id: "terracotta", name: "Terracota", hex: "#C86446", material: "PLA Matte" },
-  { id: "cobalt", name: "Azul Cobalto", hex: "#2563EB", material: "PETG" },
   { id: "sun-yellow", name: "Amarillo Sol", hex: "#F5B800", material: "PLA" },
-  { id: "silver", name: "Plata Seda", hex: "#B6BDC4", material: "PLA" },
+  { id: "bambu-green", name: "Verde Bambu", hex: "#00AE42", material: "PLA" },
+  { id: "cobalt", name: "Azul Cobalto", hex: "#2563EB", material: "PETG" },
+  { id: "purple", name: "Morado", hex: "#7C3AED", material: "PLA" },
+  { id: "pink", name: "Rosa", hex: "#EC4899", material: "PLA" },
+  { id: "terracotta", name: "Terracota", hex: "#C86446", material: "PLA Matte" },
+  { id: "gold", name: "Dorado Seda", hex: "#D4AF37", material: "PLA" },
+  { id: "silver", name: "Plata Seda", hex: "#C0C6CC", material: "PLA" },
+  { id: "wood", name: "Marrón Madera", hex: "#7C4A2D", material: "PLA" },
 ];
 
 export interface CapturedMedia {
@@ -74,6 +84,8 @@ export interface EditorParams {
   clipLeftPct: number;
   clipRightPct: number;
   clipBackPct: number;
+  bgThreshold: number;
+  meshStyle: MeshStyle;
   rotXDeg: number;
   rotYDeg: number;
   rotZDeg: number;
@@ -114,27 +126,27 @@ export const CATEGORY_LABELS: Record<
 > = {
   face: {
     label: "Rostro / Busto",
-    subtitle: "Vuelta a altura de ojos + giro elevado 45°",
+    subtitle: "Gira despacio la cabeza o muévete alrededor",
     recommendedShots: 12,
     ringSectors: 6,
   },
   body: {
     label: "Persona / Cuerpo",
-    subtitle: "2 vueltas completas manteniendo 1,5 m de distancia",
+    subtitle: "Vuelta completa manteniendo la distancia",
     recommendedShots: 16,
     ringSectors: 8,
   },
   body_part: {
     label: "Parte del cuerpo",
-    subtitle: "Mano, oreja o pie desde todos los ángulos",
-    recommendedShots: 12,
-    ringSectors: 6,
+    subtitle: "Apoya el móvil y gira tu mano delante",
+    recommendedShots: 10,
+    ringSectors: 5,
   },
   object: {
     label: "Objeto o figura",
-    subtitle: "8 fotos a ras y 8 fotos desde arriba (45°)",
-    recommendedShots: 16,
-    ringSectors: 8,
+    subtitle: "Gira el objeto o rodéalo con buena luz",
+    recommendedShots: 12,
+    ringSectors: 6,
   },
 };
 
@@ -144,6 +156,8 @@ export const DEFAULT_EDITOR_PARAMS: EditorParams = {
   clipLeftPct: 0,
   clipRightPct: 0,
   clipBackPct: 0,
+  bgThreshold: 0.24,
+  meshStyle: "isolated",
   rotXDeg: 0,
   rotYDeg: 0,
   rotZDeg: 0,
@@ -151,14 +165,14 @@ export const DEFAULT_EDITOR_PARAMS: EditorParams = {
   posYMm: 0,
   posZMm: 0,
   targetHeightMm: 115,
-  depthScaleMm: 22,
-  detailBoost: 1.0,
+  depthScaleMm: 26,
+  detailBoost: 1.05,
   smoothingPasses: 2,
-  plinthShape: "circle",
+  plinthShape: "none",
   plinthHeightMm: 10,
-  baseColor: "#EFECE4",
+  baseColor: "#FFFFFF",
   accentColor: "#FF551A",
-  amsSlots: ["#EFECE4", "#FF551A", "#2A2B2E", "#00AE42"],
+  amsSlots: ["#FFFFFF", "#141416", "#FF551A", "#00AE42"],
   printerModel: "A1_MINI",
   invertedRelief: false,
 };
