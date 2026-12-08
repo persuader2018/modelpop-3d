@@ -63,6 +63,19 @@ export async function duplicateProject(project: ModelProject): Promise<ModelProj
   return saveProject(copy);
 }
 
+export async function createAndSaveProject(
+  input: Omit<ModelProject, "id" | "createdAt" | "updatedAt">
+): Promise<ModelProject> {
+  const now = Date.now();
+  const project: ModelProject = {
+    ...input,
+    id: `proj-${now}`,
+    createdAt: now,
+    updatedAt: now,
+  };
+  return saveProject(project);
+}
+
 export function createDemoProject(): ModelProject {
   const now = Date.now();
   const id = `demo-${now}`;

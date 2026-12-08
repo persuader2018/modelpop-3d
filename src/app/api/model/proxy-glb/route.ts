@@ -9,6 +9,10 @@ const ALLOWED_HOST_SUFFIXES = [
   "aliyuncs.com",
   "r2.cloudflarestorage.com",
   "googleapis.com",
+  "hf.space",
+  "huggingface.co",
+  "fal.media",
+  "fal.run",
 ];
 
 function isSafeModelUrl(rawUrl: string): URL | null {

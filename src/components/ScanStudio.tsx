@@ -4,24 +4,29 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  AlertTriangle,
   ArrowLeft,
   Box,
   Camera,
+  Check,
   Film,
   Hand,
   ImagePlus,
   RefreshCw,
+  Sparkles,
   Square,
   Timer,
   Trash2,
   User,
   Users,
 } from "lucide-react";
-import { saveProject } from "@/lib/storage";
+import { createAndSaveProject } from "@/lib/storage";
 import {
   CATEGORY_LABELS,
   DEFAULT_EDITOR_PARAMS,
+  ENGINE_OPTIONS,
   type CapturedMedia,
+  type EngineAvailabilityMap,
   type ModelProject,
   type Pro3DProvider,
   type ScanCategory,
@@ -145,17 +150,31 @@ export function ScanStudio() {
   const [isRecording, setIsRecording] = useState(false);
   const [uploadingFiles, setUploadingFiles] = useState(false);
 
-  const [pro3dProvider, setPro3dProvider] = useState<Pro3DProvider>("local_gemini");
+  const [selectedEngine, setSelectedEngine] = useState<Pro3DProvider>("hunyuan_hf");
+  const [cleanWithGemini, setCleanWithGemini] = useState(true);
+  const [geminiAvailable, setGeminiAvailable] = useState(true);
+  const [enginesMap, setEnginesMap] = useState<EngineAvailabilityMap>({
+    hunyuan_hf: { available: true, note: "Gratis" },
+    local_gemini: { available: true, note: "Siempre listo" },
+    tripo3d: { available: false, note: "Falta clave" },
+    meshy: { available: false, note: "Falta clave" },
+    fal_trellis: { available: false, note: "Falta clave" },
+  });
+
   const [building, setBuilding] = useState(false);
   const [buildProgress, setBuildProgress] = useState(0);
   const [buildStage, setBuildStage] = useState("");
   const [statusError, setStatusError] = useState<string | null>(null);
+  const [failedEngine, setFailedEngine] = useState<Pro3DProvider | null>(null);
 
   useEffect(() => {
     fetch("/api/health")
       .then((r) => r.json())
       .then((d) => {
-        if (d?.pro3dProvider) setPro3dProvider(d.pro3dProvider as Pro3DProvider);
+        if (d?.engines) setEnginesMap(d.engines as EngineAvailabilityMap);
+        if (typeof d?.geminiConfigured === "boolean") {
+          setGeminiAvailable(d.geminiConfigured);
+        }
       })
       .catch(() => undefined);
   }, []);
@@ -331,6 +350,7 @@ export function ScanStudio() {
 
     setUploadingFiles(true);
     setStatusError(null);
+    setFailedEngine(null);
 
     try {
       const collected: string[] = [];
@@ -348,20 +368,17 @@ export function ScanStudio() {
         setSlots((prev) => {
           const next = { ...prev };
           const order: ViewSlotKey[] = ["front", "left", "right", "back"];
-          // If uploading a single photo while an empty/target slot is selected, place it there
           if (collected.length === 1) {
             next[activeSlot] = collected[0];
             setActiveSlot(advanceNextSlot(activeSlot, next));
             return next;
           }
-          // Otherwise fill empty slots starting from front
           let cursor = 0;
           for (const key of order) {
             if (!next[key] && cursor < collected.length) {
               next[key] = collected[cursor++];
             }
           }
-          // If all slots already had images, replace starting from front
           let idx = 0;
           while (cursor < collected.length && idx < order.length) {
             next[order[idx++]] = collected[cursor++];
@@ -376,129 +393,208 @@ export function ScanStudio() {
     }
   }
 
-  async function handleBuildModel() {
+  async function handleBuildModel(overrideEngine?: Pro3DProvider) {
     if (!slots.front) return;
+    const engineToUse = overrideEngine || selectedEngine;
+    if (overrideEngine) setSelectedEngine(overrideEngine);
+
     stopCamera();
     setBuilding(true);
-    setBuildProgress(10);
-    setBuildStage("Subiendo vistas limpias a la IA 3D...");
+    setBuildProgress(8);
     setStatusError(null);
+    setFailedEngine(null);
 
     try {
-      const startRes = await fetch("/api/model/start-3d", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: projectName.trim() || "Mi Escaneo 3D",
-          category,
-          views: {
-            front: slots.front,
-            ...(slots.left ? { left: slots.left } : {}),
-            ...(slots.right ? { right: slots.right } : {}),
-            ...(slots.back ? { back: slots.back } : {}),
-          },
-        }),
-      });
+      let preparedFront = slots.front;
 
-      const startData = await startRes.json();
-      if (!startRes.ok) {
-        throw new Error(startData.error || "Error iniciando reconstrucción 3D");
+      // Optional Gemini background & studio light cleaning
+      if (cleanWithGemini && geminiAvailable) {
+        setBuildStage("Limpiando fondo e iluminación con Gemini...");
+        setBuildProgress(15);
+        try {
+          const cleanRes = await fetch("/api/model/clean-image", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              imageDataUrl: slots.front,
+              category,
+            }),
+          });
+          const cleanData = await cleanRes.json();
+          if (cleanData?.wasCleaned && cleanData?.cleanedImageDataUrl) {
+            preparedFront = cleanData.cleanedImageDataUrl;
+          }
+        } catch {
+          // Keep original front image on transient cleanup failure
+        }
       }
 
       const captures: CapturedMedia[] = VIEW_SLOTS.filter((s) => Boolean(slots[s.key])).map(
         (s, idx) => ({
           id: `view-${s.key}-${idx}`,
-          dataUrl: slots[s.key] as string,
+          dataUrl: (s.key === "front" ? preparedFront : slots[s.key]) as string,
           source: "photo",
           angleHint: s.label,
-          createdAt: Date.now(),
+          createdAt: idx,
         })
       );
 
       let glbBlob: Blob | null = null;
       let isPro3D = false;
+      let aiSummary = "Modelo 3D listo para ajustar e imprimir en tu Bambu Lab.";
+      let aiMarketingCopy: ModelProject["aiMarketingCopy"] | undefined;
+      let recommendedParams: Partial<ModelProject["editorParams"]> = {};
 
-      if (
-        (startData.provider === "tripo3d" || startData.provider === "meshy") &&
-        startData.taskId
-      ) {
-        const providerName =
-          startData.provider === "tripo3d" ? "Tripo3D Pro" : "Meshy Pro";
-        setBuildProgress(25);
-        setBuildStage(`Esculpiendo volumen 360° en ${providerName}...`);
+      if (engineToUse === "hunyuan_hf") {
+        setBuildProgress(35);
+        setBuildStage("Conectando con Hunyuan3D-2 (360° gratis)...");
 
-        let finishedUrl = "";
-        for (let attempt = 0; attempt < 70; attempt++) {
-          await new Promise((r) => setTimeout(r, 2500));
-          const statusRes = await fetch(
-            `/api/model/task-status?provider=${encodeURIComponent(
-              startData.provider
-            )}&taskId=${encodeURIComponent(startData.taskId)}&mode=${encodeURIComponent(
-              startData.mode || "multiview"
-            )}`
-          );
-          const statusData = await statusRes.json();
-
-          if (statusData.status === "failed") {
-            throw new Error(statusData.error || `${providerName} no pudo generar el modelo`);
-          }
-
-          if (typeof statusData.progress === "number") {
-            setBuildProgress(Math.max(25, Math.min(92, statusData.progress)));
-          }
-
-          if (statusData.status === "succeeded" && statusData.modelUrl) {
-            finishedUrl = statusData.modelUrl;
-            break;
-          }
+        const hRes = await fetch("/api/model/hunyuan", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            imageDataUrl: preparedFront,
+            name: projectName.trim() || "Mi Escaneo 3D",
+            category,
+          }),
+        });
+        const hData = await hRes.json();
+        if (!hRes.ok || !hData.modelUrl) {
+          throw new Error(hData.error || "Hunyuan3D-2 no pudo responder ahora.");
         }
 
-        if (!finishedUrl) {
-          throw new Error("La reconstrucción tardó demasiado. Inténtalo de nuevo.");
-        }
-
-        setBuildProgress(95);
+        setBuildProgress(90);
         setBuildStage("Descargando malla 3D real...");
         const glbRes = await fetch(
-          `/api/model/proxy-glb?url=${encodeURIComponent(finishedUrl)}`
+          `/api/model/proxy-glb?url=${encodeURIComponent(hData.modelUrl)}`
         );
         if (!glbRes.ok) {
-          throw new Error("No se pudo descargar el modelo 3D generado");
+          throw new Error("No se pudo descargar el archivo .glb de Hunyuan3D-2.");
         }
         glbBlob = await glbRes.blob();
         isPro3D = true;
+        aiSummary = hData.aiSummary || aiSummary;
+        aiMarketingCopy = hData.aiMarketingCopy;
+        recommendedParams = hData.recommendedParams || {};
       } else {
-        setBuildProgress(80);
-        setBuildStage("Generando modelo en modo básico local...");
+        setBuildProgress(24);
+        setBuildStage("Enviando tomas al motor seleccionado...");
+
+        const startRes = await fetch("/api/model/start-3d", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: projectName.trim() || "Mi Escaneo 3D",
+            category,
+            requestedProvider: engineToUse,
+            views: {
+              front: preparedFront,
+              ...(slots.left ? { left: slots.left } : {}),
+              ...(slots.right ? { right: slots.right } : {}),
+              ...(slots.back ? { back: slots.back } : {}),
+            },
+          }),
+        });
+
+        const startData = await startRes.json();
+        if (!startRes.ok) {
+          throw new Error(startData.error || "Error iniciando reconstrucción 3D");
+        }
+
+        aiSummary = startData.aiSummary || aiSummary;
+        aiMarketingCopy = startData.aiMarketingCopy;
+        recommendedParams = startData.recommendedParams || {};
+
+        if (
+          (startData.provider === "tripo3d" ||
+            startData.provider === "meshy" ||
+            startData.provider === "fal_trellis") &&
+          startData.taskId
+        ) {
+          const providerLabel =
+            ENGINE_OPTIONS.find((e) => e.id === startData.provider)?.name ||
+            startData.provider;
+          setBuildProgress(35);
+          setBuildStage(`Esculpiendo volumen 360° en ${providerLabel}...`);
+
+          let finishedUrl = "";
+          for (let attempt = 0; attempt < 70; attempt++) {
+            await new Promise((r) => setTimeout(r, 2500));
+            const statusRes = await fetch(
+              `/api/model/task-status?provider=${encodeURIComponent(
+                startData.provider
+              )}&taskId=${encodeURIComponent(startData.taskId)}&mode=${encodeURIComponent(
+                startData.mode || "multiview"
+              )}`
+            );
+            const statusData = await statusRes.json();
+
+            if (statusData.status === "failed") {
+              throw new Error(
+                statusData.error || `${providerLabel} no pudo completar el modelo`
+              );
+            }
+
+            if (typeof statusData.progress === "number") {
+              setBuildProgress(Math.max(35, Math.min(92, statusData.progress)));
+            }
+
+            if (statusData.status === "succeeded" && statusData.modelUrl) {
+              finishedUrl = statusData.modelUrl;
+              break;
+            }
+          }
+
+          if (!finishedUrl) {
+            throw new Error("La reconstrucción tardó demasiado. Prueba otro motor abajo.");
+          }
+
+          setBuildProgress(95);
+          setBuildStage("Descargando malla 3D real...");
+          const glbRes = await fetch(
+            `/api/model/proxy-glb?url=${encodeURIComponent(finishedUrl)}`
+          );
+          if (!glbRes.ok) {
+            throw new Error("No se pudo descargar el archivo 3D generado.");
+          }
+          glbBlob = await glbRes.blob();
+          isPro3D = true;
+        } else {
+          setBuildProgress(85);
+          setBuildStage("Construyendo silueta aislada con Gemini Estudio...");
+        }
       }
 
-      const project: ModelProject = {
-        id: `proj-${Date.now()}`,
+      const project = await createAndSaveProject({
         name: projectName.trim() || `Escaneo ${CATEGORY_LABELS[category].label}`,
         category,
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-        heroImageDataUrl: slots.front,
+        heroImageDataUrl: preparedFront,
         captures,
         glbBlob,
         isPro3D,
-        providerUsed: startData.provider || "local_gemini",
-        aiSummary:
-          startData.aiSummary ||
-          "Modelo 3D listo para ajustar e imprimir en tu Bambu Lab.",
-        aiMarketingCopy: startData.aiMarketingCopy,
+        providerUsed: engineToUse,
+        aiSummary,
+        aiMarketingCopy: aiMarketingCopy || {
+          headline: projectName.trim() || "Modelo 3D Estudio",
+          tagline: "Pieza generada con ModelPop 3D lista para Bambu Lab",
+          description: aiSummary,
+          printTips: [
+            "Altura de capa sugerida: 0,16 mm para buen detalle.",
+            "Usa 12% de relleno gyroid.",
+          ],
+          materialSuggestion: "PLA Blanco Puro o PLA Matte Marfil",
+        },
         editorParams: {
           ...DEFAULT_EDITOR_PARAMS,
-          ...(startData.recommendedParams || {}),
+          ...recommendedParams,
           meshStyle: "isolated",
           plinthShape: "none",
         },
-      };
-
-      await saveProject(project);
+      });
       setBuildProgress(100);
       router.push(`/editor/${project.id}`);
     } catch (err) {
+      setFailedEngine(engineToUse);
       setStatusError(
         err instanceof Error ? err.message : "No se pudo crear el modelo 3D."
       );
@@ -507,7 +603,12 @@ export function ScanStudio() {
   }
 
   const filledCount = VIEW_SLOTS.filter((s) => Boolean(slots[s.key])).length;
-  const isProConfigured = pro3dProvider === "tripo3d" || pro3dProvider === "meshy";
+  const activeEngineMeta = ENGINE_OPTIONS.find((e) => e.id === selectedEngine);
+
+  // Alternative ready engines to show on failure (1-tap recovery)
+  const recoveryEngines = ENGINE_OPTIONS.filter(
+    (opt) => opt.id !== failedEngine && enginesMap[opt.id]?.available
+  );
 
   return (
     <div className="flex flex-1 flex-col px-4 pb-10 pt-4">
@@ -522,21 +623,9 @@ export function ScanStudio() {
           Volver
         </Link>
         <span className="rounded-full border-2 border-[#18181B] bg-[#FDFBF7] px-2.5 py-1 font-[family-name:var(--font-jetbrains-mono)] text-[10px] font-bold">
-          {pro3dProvider === "tripo3d"
-            ? "MOTOR: TRIPO3D PRO"
-            : pro3dProvider === "meshy"
-            ? "MOTOR: MESHY PRO"
-            : "MOTOR BÁSICO"}
+          {activeEngineMeta?.name.toUpperCase()}
         </span>
       </header>
-
-      {!isProConfigured && (
-        <div className="mb-3 rounded-2xl border-2 border-[#18181B] bg-amber-100 p-3 text-xs leading-snug text-[#18181B]">
-          <strong>Para calidad 360° real:</strong> añade tu clave gratuita de{" "}
-          <strong>Tripo3D</strong> (<code>TRIPO_API_KEY</code>) o <strong>Meshy</strong>{" "}
-          (<code>MESHY_API_KEY</code>) en Vercel. Mientras tanto funcionará el modo básico.
-        </div>
-      )}
 
       {/* Step 1: Category & Name */}
       <section className="tactile-card rounded-2xl p-4">
@@ -717,7 +806,7 @@ export function ScanStudio() {
               <Camera className="h-9 w-9 text-[#FF551A]" />
               <p className="max-w-[260px] text-xs text-zinc-200">
                 {cameraError ||
-                  "Haz de 1 a 4 fotos limpias sobre un fondo liso o sube un vídeo."}
+                  "Haz de 1 a 4 fotos limpias o sube un vídeo de la galería."}
               </p>
               <button
                 type="button"
@@ -825,7 +914,98 @@ export function ScanStudio() {
         </div>
       </section>
 
-      {/* Progress / Error / Build Button */}
+      {/* Step 3: Multi-Engine Selector + Gemini Background Cleaning */}
+      <section className="tactile-card mt-4 rounded-2xl p-4">
+        <div className="flex items-center justify-between">
+          <span className="font-[family-name:var(--font-space-grotesk)] text-xs font-bold uppercase tracking-wider text-zinc-600">
+            3. Motor de creación 3D
+          </span>
+          <span className="text-[10px] font-bold text-[#00AE42]">
+            Elige el que quieras
+          </span>
+        </div>
+
+        <div className="mt-2.5 flex flex-col gap-2">
+          {ENGINE_OPTIONS.map((opt) => {
+            const avail = enginesMap[opt.id];
+            const isSelected = selectedEngine === opt.id;
+            const isReady = avail?.available;
+
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setSelectedEngine(opt.id)}
+                className={`flex items-center justify-between gap-2 rounded-xl border-2 px-3 py-2.5 text-left transition-all ${
+                  isSelected
+                    ? "border-[#FF551A] bg-[#F3F0E8] shadow-[0_2px_0_#18181B]"
+                    : "border-[#18181B] bg-white"
+                }`}
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-[family-name:var(--font-space-grotesk)] text-xs font-bold">
+                      {opt.name}
+                    </span>
+                    <span
+                      className={`rounded-full border border-[#18181B] px-1.5 py-0.5 text-[9px] font-bold ${
+                        opt.id === "hunyuan_hf"
+                          ? "bg-[#00AE42] text-white"
+                          : isReady
+                          ? "bg-[#FDFBF7] text-[#18181B]"
+                          : "bg-zinc-200 text-zinc-600"
+                      }`}
+                    >
+                      {isReady ? opt.badge : "Falta clave"}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-[11px] leading-tight text-zinc-600">
+                    {opt.description}
+                  </p>
+                </div>
+
+                <span
+                  className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 border-[#18181B] ${
+                    isSelected ? "bg-[#FF551A] text-white" : "bg-white"
+                  }`}
+                >
+                  {isSelected && <Check className="h-3 w-3" />}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Gemini Pre-Clean Toggle */}
+        <button
+          type="button"
+          onClick={() => setCleanWithGemini((v) => !v)}
+          className="mt-3 flex w-full items-center justify-between gap-2 rounded-xl border-2 border-[#18181B] bg-[#F3F0E8] px-3 py-2.5 text-left"
+        >
+          <div className="flex items-center gap-2">
+            <Sparkles className="h-4 w-4 shrink-0 text-[#FF551A]" />
+            <div>
+              <p className="text-xs font-bold leading-tight">
+                Limpiar fondo y luz con Gemini
+              </p>
+              <p className="text-[10px] text-zinc-600">
+                Aísla la pieza antes de crear el 3D para evitar fallos
+              </p>
+            </div>
+          </div>
+          <span
+            className={`shrink-0 rounded-full border-2 border-[#18181B] px-2.5 py-0.5 text-[10px] font-bold ${
+              cleanWithGemini && geminiAvailable
+                ? "bg-[#00AE42] text-white"
+                : "bg-white text-zinc-600"
+            }`}
+          >
+            {cleanWithGemini && geminiAvailable ? "Activado" : "Apagado"}
+          </span>
+        </button>
+      </section>
+
+      {/* Progress / Error + 1-Tap Recovery / Build Button */}
       <section className="mt-4 flex flex-col gap-3">
         {building && (
           <div className="tactile-card rounded-2xl p-4">
@@ -845,14 +1025,32 @@ export function ScanStudio() {
         )}
 
         {statusError && (
-          <div className="rounded-xl border-2 border-red-600 bg-red-50 p-3 text-xs font-semibold text-red-700">
-            {statusError}
+          <div className="rounded-2xl border-2 border-red-600 bg-red-50 p-3.5 text-xs text-red-900">
+            <div className="flex items-start gap-2 font-semibold">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+              <span>{statusError}</span>
+            </div>
+
+            {recoveryEngines.length > 0 && slots.front && (
+              <div className="mt-3 flex flex-wrap gap-1.5">
+                {recoveryEngines.map((alt) => (
+                  <button
+                    key={alt.id}
+                    type="button"
+                    onClick={() => handleBuildModel(alt.id)}
+                    className="tactile-btn-sm rounded-lg bg-white px-2.5 py-1.5 text-[11px] font-bold text-[#18181B]"
+                  >
+                    Probar con {alt.name}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
         <button
           type="button"
-          onClick={handleBuildModel}
+          onClick={() => handleBuildModel()}
           disabled={!slots.front || building || uploadingFiles}
           className="tactile-btn flex w-full items-center justify-center gap-2 rounded-xl bg-[#00AE42] py-4 font-[family-name:var(--font-space-grotesk)] text-base font-bold text-white disabled:cursor-not-allowed disabled:opacity-50"
         >
@@ -861,7 +1059,7 @@ export function ScanStudio() {
             ? "Creando modelo 3D..."
             : !slots.front
             ? "Añade al menos la vista Frontal"
-            : `Crear modelo 3D (${filledCount} ${filledCount === 1 ? "vista" : "vistas"})`}
+            : `Crear 3D con ${activeEngineMeta?.name || "Motor"}`}
         </button>
       </section>
     </div>

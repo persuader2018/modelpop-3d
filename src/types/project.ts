@@ -2,7 +2,61 @@ export type ScanCategory = "face" | "body" | "body_part" | "object";
 
 export type ViewSlotKey = "front" | "left" | "right" | "back";
 
-export type Pro3DProvider = "tripo3d" | "meshy" | "local_gemini";
+export type Pro3DProvider =
+  | "hunyuan_hf"
+  | "tripo3d"
+  | "meshy"
+  | "fal_trellis"
+  | "local_gemini";
+
+export interface EngineOptionMeta {
+  id: Pro3DProvider;
+  name: string;
+  badge: string;
+  description: string;
+  requiresKeyEnv?: string;
+}
+
+export const ENGINE_OPTIONS: EngineOptionMeta[] = [
+  {
+    id: "hunyuan_hf",
+    name: "Hunyuan3D-2",
+    badge: "360° Gratis",
+    description: "Reconstrucción 360° real sin coste vía Hugging Face",
+  },
+  {
+    id: "local_gemini",
+    name: "Gemini Estudio",
+    badge: "Siempre listo",
+    description: "Silueta limpia con IA local sin colas ni saldo externo",
+  },
+  {
+    id: "tripo3d",
+    name: "Tripo3D Pro",
+    badge: "Multivista",
+    description: "Hasta 4 ángulos simultáneos en 360° (requiere saldo API)",
+    requiresKeyEnv: "TRIPO_API_KEY",
+  },
+  {
+    id: "meshy",
+    name: "Meshy Pro",
+    badge: "Multivista",
+    description: "Figuras y rostros 360° con hasta 4 vistas",
+    requiresKeyEnv: "MESHY_API_KEY",
+  },
+  {
+    id: "fal_trellis",
+    name: "fal.ai Trellis",
+    badge: "Pago por uso",
+    description: "Modelo TRELLIS 360° rápido (~0,03 € por pieza)",
+    requiresKeyEnv: "FAL_KEY",
+  },
+];
+
+export type EngineAvailabilityMap = Record<
+  Pro3DProvider,
+  { available: boolean; note?: string }
+>;
 
 export type BambuPrinterModel = "A1_MINI" | "A1" | "P1S" | "X1C" | "H2D";
 

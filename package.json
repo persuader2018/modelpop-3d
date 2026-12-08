@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@google/genai": "^3.7.0",
+    "@gradio/client": "^2.9.0",
     "@types/three": "^0.187.0",
     "idb-keyval": "^6.3.0",
     "jspdf": "^4.2.1",

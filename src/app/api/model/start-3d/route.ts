@@ -4,6 +4,7 @@ import { startPro3DTask, type MultiViewImages } from "@/lib/providers/pro3d";
 import {
   CATEGORY_LABELS,
   type CapturedMedia,
+  type Pro3DProvider,
   type ScanCategory,
   type ViewSlotKey,
 } from "@/types/project";
@@ -12,6 +13,7 @@ interface Start3DBody {
   name?: string;
   category?: ScanCategory;
   views?: MultiViewImages;
+  requestedProvider?: Pro3DProvider;
 }
 
 export async function POST(request: Request) {
@@ -29,7 +31,6 @@ export async function POST(request: Request) {
       );
     }
 
-    // Build capture array for Gemini marketing copy & summary
     const slotOrder: ViewSlotKey[] = ["front", "left", "right", "back"];
     const captures: CapturedMedia[] = slotOrder
       .filter((k) => Boolean(views[k]))
@@ -41,20 +42,26 @@ export async function POST(request: Request) {
         createdAt: Date.now(),
       }));
 
-    // Run Pro 3D task start + Gemini summary in parallel
     const [taskRes, geminiMeta] = await Promise.all([
-      startPro3DTask(views),
+      startPro3DTask(views, body.requestedProvider),
       generateModelWithProvider({ name, category, captures }),
     ]);
+
+    const providerLabel =
+      taskRes.provider === "tripo3d"
+        ? "Tripo3D Pro"
+        : taskRes.provider === "meshy"
+        ? "Meshy Pro"
+        : taskRes.provider === "fal_trellis"
+        ? "fal.ai Trellis"
+        : "Gemini Estudio";
 
     return NextResponse.json({
       ...taskRes,
       aiSummary:
         taskRes.provider === "local_gemini"
           ? geminiMeta.aiSummary
-          : `Modelo 3D de 360° generado con ${
-              taskRes.provider === "tripo3d" ? "Tripo3D Pro" : "Meshy Pro"
-            } a partir de ${captures.length} ${
+          : `Modelo 3D de 360° generado con ${providerLabel} a partir de ${captures.length} ${
               captures.length === 1 ? "vista" : "vistas"
             }.`,
       aiMarketingCopy: geminiMeta.aiMarketingCopy,

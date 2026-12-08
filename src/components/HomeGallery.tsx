@@ -86,15 +86,8 @@ export function HomeGallery() {
   }
 
   const engineLabel =
-    pro3dProvider === "tripo3d"
-      ? "Tripo3D Pro"
-      : pro3dProvider === "meshy"
-      ? "Meshy Pro"
-      : pro3dProvider === "local_gemini"
-      ? "3D Básico"
-      : "Cargando...";
-
-  const isProEngine = pro3dProvider === "tripo3d" || pro3dProvider === "meshy";
+    pro3dProvider === null ? "Motores..." : "5 Motores 3D";
+  const isProEngine = pro3dProvider !== null;
 
   return (
     <div className="flex flex-1 flex-col px-4 pb-10 pt-4">
