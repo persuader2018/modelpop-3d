@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import * as THREE from "three";
 import {
   ArrowLeft,
   Check,
@@ -21,6 +22,10 @@ import { ExportSheet } from "@/components/ExportSheet";
 import { ModelViewport3D } from "@/components/ModelViewport3D";
 import { getProject, saveProject } from "@/lib/storage";
 import { calculatePrintStats } from "@/lib/three/exporters";
+import {
+  buildPrintableMeshFromGlb,
+  parseGlbBlobToNormalizedGeometry,
+} from "@/lib/three/glbLoader";
 import {
   buildPrintableMesh,
   extractSubjectFieldsFromImage,
@@ -52,19 +57,9 @@ const ONE_TAP_PRESETS: Array<{
   note: string;
 }> = [
   {
-    label: "Recortar más fondo",
-    patch: { meshStyle: "isolated", bgThreshold: 0.32, plinthShape: "none" },
-    note: "Recorte de silueta reforzado para dejar solo el objeto en 3D.",
-  },
-  {
-    label: "Suavizar superficie",
-    patch: { smoothingPasses: 4, detailBoost: 1.0, depthScaleMm: 26 },
-    note: "Suavizado nivel 4 aplicado para pulir la superficie.",
-  },
-  {
     label: "Aplanar y centrar",
     patch: {
-      clipBottomPct: 8,
+      clipBottomPct: 6,
       rotXDeg: 0,
       rotZDeg: 0,
       posXMm: 0,
@@ -86,12 +81,23 @@ const ONE_TAP_PRESETS: Array<{
     },
     note: "Pieza en Blanco Puro a 110 mm lista para Bambu Lab A1 mini.",
   },
+  {
+    label: "Peana circular",
+    patch: { plinthShape: "circle", plinthHeightMm: 10, accentColor: "#2A2B2E" },
+    note: "Peana circular grafito añadida bajo la pieza.",
+  },
+  {
+    label: "Suavizar superficie",
+    patch: { smoothingPasses: 4, detailBoost: 1.0, depthScaleMm: 26 },
+    note: "Suavizado nivel 4 aplicado para pulir la superficie.",
+  },
 ];
 
 export function ModelEditor3D({ projectId }: { projectId: string }) {
   const [project, setProject] = useState<ModelProject | null>(null);
   const [loading, setLoading] = useState(true);
   const [subjectFields, setSubjectFields] = useState<SubjectFields | null>(null);
+  const [normalizedGlb, setNormalizedGlb] = useState<THREE.BufferGeometry | null>(null);
   const [activeTab, setActiveTab] = useState<EditorTab>("clip");
   const [wireframe, setWireframe] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
@@ -110,8 +116,13 @@ export function ModelEditor3D({ projectId }: { projectId: string }) {
         if (!active) return;
         setProject(found);
         if (found) {
-          const fields = await extractSubjectFieldsFromImage(found.heroImageDataUrl);
-          if (active) setSubjectFields(fields);
+          if (found.glbBlob) {
+            const glbGeom = await parseGlbBlobToNormalizedGeometry(found.glbBlob);
+            if (active) setNormalizedGlb(glbGeom);
+          } else {
+            const fields = await extractSubjectFieldsFromImage(found.heroImageDataUrl);
+            if (active) setSubjectFields(fields);
+          }
         }
       })
       .finally(() => {
@@ -122,10 +133,22 @@ export function ModelEditor3D({ projectId }: { projectId: string }) {
     };
   }, [projectId]);
 
+  useEffect(() => {
+    return () => {
+      normalizedGlb?.dispose();
+    };
+  }, [normalizedGlb]);
+
   const built = useMemo(() => {
-    if (!project || !subjectFields) return null;
-    return buildPrintableMesh(subjectFields, project.editorParams);
-  }, [project, subjectFields]);
+    if (!project) return null;
+    if (normalizedGlb) {
+      return buildPrintableMeshFromGlb(normalizedGlb, project.editorParams);
+    }
+    if (subjectFields) {
+      return buildPrintableMesh(subjectFields, project.editorParams);
+    }
+    return null;
+  }, [project, normalizedGlb, subjectFields]);
 
   useEffect(() => {
     return () => {
@@ -221,6 +244,7 @@ export function ModelEditor3D({ projectId }: { projectId: string }) {
   }
 
   const params = project.editorParams;
+  const isGlbModel = Boolean(normalizedGlb);
 
   return (
     <div className="flex flex-1 flex-col px-4 pb-8 pt-4">
@@ -235,9 +259,16 @@ export function ModelEditor3D({ projectId }: { projectId: string }) {
         </Link>
 
         <div className="min-w-0 flex-1 text-center">
-          <h1 className="truncate font-[family-name:var(--font-space-grotesk)] text-sm font-bold">
-            {project.name}
-          </h1>
+          <div className="flex items-center justify-center gap-1">
+            <h1 className="truncate font-[family-name:var(--font-space-grotesk)] text-sm font-bold">
+              {project.name}
+            </h1>
+            {isGlbModel && (
+              <span className="shrink-0 rounded bg-[#00AE42] px-1.5 py-0.5 text-[9px] font-bold text-white">
+                360° Pro
+              </span>
+            )}
+          </div>
           <p className="font-[family-name:var(--font-jetbrains-mono)] text-[10px] text-zinc-600">
             {savedNotice ? (
               <span className="inline-flex items-center gap-1 text-[#00AE42]">
@@ -326,7 +357,7 @@ export function ModelEditor3D({ projectId }: { projectId: string }) {
                 rows={2}
                 value={aiPrompt}
                 onChange={(e) => setAiPrompt(e.target.value)}
-                placeholder='Ej: "Quita más fondo, ponlo en blanco puro, suaviza y gíralo 20°"'
+                placeholder='Ej: "Ponlo en blanco puro, aplana la base, gíralo 20° y añade peana circular"'
                 className="w-full rounded-xl border-2 border-[#18181B] bg-white px-3 py-2 text-xs font-medium leading-snug focus:outline-none focus:ring-2 focus:ring-[#FF551A]"
               />
               <button
@@ -372,7 +403,7 @@ export function ModelEditor3D({ projectId }: { projectId: string }) {
           <div className="space-y-3.5">
             <div className="flex items-center justify-between gap-2">
               <h3 className="font-[family-name:var(--font-space-grotesk)] text-sm font-bold">
-                Recorte de fondo y bordes
+                Recorte de pieza
               </h3>
               <button
                 type="button"
@@ -393,55 +424,60 @@ export function ModelEditor3D({ projectId }: { projectId: string }) {
               </button>
             </div>
 
-            {/* Mesh style toggle */}
-            <div className="grid grid-cols-2 gap-1.5 rounded-xl border-2 border-[#18181B] bg-[#F3F0E8] p-1 text-[11px] font-bold">
-              <button
-                type="button"
-                onClick={() => updateParams({ meshStyle: "isolated" })}
-                className={`rounded-lg py-1.5 ${
-                  params.meshStyle === "isolated" ? "bg-[#00AE42] text-white" : ""
-                }`}
-              >
-                Objeto solo 3D (sin placa)
-              </button>
-              <button
-                type="button"
-                onClick={() => updateParams({ meshStyle: "relief" })}
-                className={`rounded-lg py-1.5 ${
-                  params.meshStyle === "relief" ? "bg-[#18181B] text-white" : ""
-                }`}
-              >
-                Con placa trasera
-              </button>
-            </div>
-
-            {params.meshStyle === "isolated" && (
-              <div>
-                <div className="mb-1 flex justify-between text-xs font-semibold">
-                  <span>Recorte de fondo (quitar sobrante)</span>
-                  <span className="font-[family-name:var(--font-jetbrains-mono)] text-[#FF551A]">
-                    {Math.round((params.bgThreshold || 0.24) * 100)}%
-                  </span>
+            {!isGlbModel && (
+              <>
+                <div className="grid grid-cols-2 gap-1.5 rounded-xl border-2 border-[#18181B] bg-[#F3F0E8] p-1 text-[11px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => updateParams({ meshStyle: "isolated" })}
+                    className={`rounded-lg py-1.5 ${
+                      params.meshStyle === "isolated" ? "bg-[#00AE42] text-white" : ""
+                    }`}
+                  >
+                    Objeto solo 3D (sin placa)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateParams({ meshStyle: "relief" })}
+                    className={`rounded-lg py-1.5 ${
+                      params.meshStyle === "relief" ? "bg-[#18181B] text-white" : ""
+                    }`}
+                  >
+                    Con placa trasera
+                  </button>
                 </div>
-                <input
-                  type="range"
-                  min={8}
-                  max={62}
-                  value={Math.round((params.bgThreshold || 0.24) * 100)}
-                  onChange={(e) =>
-                    updateParams({ bgThreshold: Number(e.target.value) / 100 })
-                  }
-                  className="studio-range w-full"
-                />
-              </div>
+
+                {params.meshStyle === "isolated" && (
+                  <div>
+                    <div className="mb-1 flex justify-between text-xs font-semibold">
+                      <span>Recorte de fondo (quitar sobrante)</span>
+                      <span className="font-[family-name:var(--font-jetbrains-mono)] text-[#FF551A]">
+                        {Math.round((params.bgThreshold || 0.24) * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={8}
+                      max={62}
+                      value={Math.round((params.bgThreshold || 0.24) * 100)}
+                      onChange={(e) =>
+                        updateParams({ bgThreshold: Number(e.target.value) / 100 })
+                      }
+                      className="studio-range w-full"
+                    />
+                  </div>
+                )}
+              </>
             )}
 
             {[
-              { key: "clipBottomPct" as const, label: "Recorte inferior (base)", max: 45 },
+              { key: "clipBottomPct" as const, label: "Recorte inferior (aplanar base)", max: 45 },
               { key: "clipTopPct" as const, label: "Recorte superior", max: 40 },
               { key: "clipLeftPct" as const, label: "Recorte izquierda", max: 35 },
               { key: "clipRightPct" as const, label: "Recorte derecha", max: 35 },
-              { key: "clipBackPct" as const, label: "Grosor trasero", max: 75 },
+              ...(!isGlbModel
+                ? [{ key: "clipBackPct" as const, label: "Grosor trasero", max: 75 }]
+                : []),
             ].map((item) => (
               <div key={item.key}>
                 <div className="mb-1 flex justify-between text-xs font-semibold">
@@ -665,7 +701,6 @@ export function ModelEditor3D({ projectId }: { projectId: string }) {
               })}
             </div>
 
-            {/* Free custom color picker */}
             <label className="flex items-center justify-between rounded-xl border-2 border-[#18181B] bg-[#F3F0E8] px-3 py-2 text-xs font-bold">
               <span>Elegir cualquier color libre:</span>
               <input
@@ -689,17 +724,19 @@ export function ModelEditor3D({ projectId }: { projectId: string }) {
             <div className="flex items-center justify-between">
               <h3 className="font-[family-name:var(--font-space-grotesk)] text-sm font-bold flex items-center gap-1.5">
                 <Sliders className="h-4 w-4 text-[#FF551A]" />
-                Peana y pulido 3D
+                Peana y acabado 3D
               </h3>
-              <button
-                type="button"
-                onClick={() => updateParams({ invertedRelief: !params.invertedRelief })}
-                className={`rounded-lg border border-[#18181B] px-2.5 py-1 text-[10px] font-bold ${
-                  params.invertedRelief ? "bg-[#18181B] text-white" : "bg-[#F3F0E8]"
-                }`}
-              >
-                {params.invertedRelief ? "Relieve invertido" : "Invertir relieve"}
-              </button>
+              {!isGlbModel && (
+                <button
+                  type="button"
+                  onClick={() => updateParams({ invertedRelief: !params.invertedRelief })}
+                  className={`rounded-lg border border-[#18181B] px-2.5 py-1 text-[10px] font-bold ${
+                    params.invertedRelief ? "bg-[#18181B] text-white" : "bg-[#F3F0E8]"
+                  }`}
+                >
+                  {params.invertedRelief ? "Relieve invertido" : "Invertir relieve"}
+                </button>
+              )}
             </div>
 
             <div className="grid grid-cols-4 gap-1.5">
@@ -747,63 +784,67 @@ export function ModelEditor3D({ projectId }: { projectId: string }) {
               </div>
             )}
 
-            <div>
-              <div className="mb-1 flex justify-between text-xs font-semibold">
-                <span>Suavizado de malla</span>
-                <span className="font-[family-name:var(--font-jetbrains-mono)]">
-                  Nivel {params.smoothingPasses}
-                </span>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={6}
-                value={params.smoothingPasses}
-                onChange={(e) =>
-                  updateParams({ smoothingPasses: Number(e.target.value) })
-                }
-                className="studio-range w-full"
-              />
-            </div>
+            {!isGlbModel && (
+              <>
+                <div>
+                  <div className="mb-1 flex justify-between text-xs font-semibold">
+                    <span>Suavizado de malla</span>
+                    <span className="font-[family-name:var(--font-jetbrains-mono)]">
+                      Nivel {params.smoothingPasses}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={6}
+                    value={params.smoothingPasses}
+                    onChange={(e) =>
+                      updateParams({ smoothingPasses: Number(e.target.value) })
+                    }
+                    className="studio-range w-full"
+                  />
+                </div>
 
-            <div>
-              <div className="mb-1 flex justify-between text-xs font-semibold">
-                <span>Profundidad del volumen</span>
-                <span className="font-[family-name:var(--font-jetbrains-mono)]">
-                  {params.depthScaleMm} mm
-                </span>
-              </div>
-              <input
-                type="range"
-                min={10}
-                max={42}
-                value={params.depthScaleMm}
-                onChange={(e) =>
-                  updateParams({ depthScaleMm: Number(e.target.value) })
-                }
-                className="studio-range w-full"
-              />
-            </div>
+                <div>
+                  <div className="mb-1 flex justify-between text-xs font-semibold">
+                    <span>Profundidad del volumen</span>
+                    <span className="font-[family-name:var(--font-jetbrains-mono)]">
+                      {params.depthScaleMm} mm
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={10}
+                    max={42}
+                    value={params.depthScaleMm}
+                    onChange={(e) =>
+                      updateParams({ depthScaleMm: Number(e.target.value) })
+                    }
+                    className="studio-range w-full"
+                  />
+                </div>
 
-            <div>
-              <div className="mb-1 flex justify-between text-xs font-semibold">
-                <span>Nitidez / Detalle de relieve</span>
-                <span className="font-[family-name:var(--font-jetbrains-mono)]">
-                  {Math.round((params.detailBoost || 1) * 100)}%
-                </span>
-              </div>
-              <input
-                type="range"
-                min={60}
-                max={160}
-                step={5}
-                value={Math.round((params.detailBoost || 1) * 100)}
-                onChange={(e) =>
-                  updateParams({ detailBoost: Number(e.target.value) / 100 })
-                }
-                className="studio-range w-full"
-              />
-            </div>
+                <div>
+                  <div className="mb-1 flex justify-between text-xs font-semibold">
+                    <span>Nitidez / Detalle de relieve</span>
+                    <span className="font-[family-name:var(--font-jetbrains-mono)]">
+                      {Math.round((params.detailBoost || 1) * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={60}
+                    max={160}
+                    step={5}
+                    value={Math.round((params.detailBoost || 1) * 100)}
+                    onChange={(e) =>
+                      updateParams({ detailBoost: Number(e.target.value) / 100 })
+                    }
+                    className="studio-range w-full"
+                  />
+                </div>
+              </>
+            )}
           </div>
         )}
       </section>

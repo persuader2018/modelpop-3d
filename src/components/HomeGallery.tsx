@@ -19,13 +19,19 @@ import {
   listProjects,
   saveProject,
 } from "@/lib/storage";
-import { BAMBU_PRINTERS, CATEGORY_LABELS, type ModelProject } from "@/types/project";
+import {
+  BAMBU_PRINTERS,
+  CATEGORY_LABELS,
+  type ModelProject,
+  type Pro3DProvider,
+} from "@/types/project";
 
 export function HomeGallery() {
   const router = useRouter();
   const [projects, setProjects] = useState<ModelProject[]>([]);
   const [loading, setLoading] = useState(true);
   const [aiOnline, setAiOnline] = useState<boolean | null>(null);
+  const [pro3dProvider, setPro3dProvider] = useState<Pro3DProvider | null>(null);
   const [creatingDemo, setCreatingDemo] = useState(false);
 
   useEffect(() => {
@@ -41,10 +47,16 @@ export function HomeGallery() {
     fetch("/api/health")
       .then((r) => r.json())
       .then((data) => {
-        if (active) setAiOnline(Boolean(data?.geminiConfigured));
+        if (active) {
+          setAiOnline(Boolean(data?.geminiConfigured));
+          setPro3dProvider((data?.pro3dProvider as Pro3DProvider) || "local_gemini");
+        }
       })
       .catch(() => {
-        if (active) setAiOnline(false);
+        if (active) {
+          setAiOnline(false);
+          setPro3dProvider("local_gemini");
+        }
       });
 
     return () => {
@@ -73,6 +85,17 @@ export function HomeGallery() {
     setProjects(await listProjects());
   }
 
+  const engineLabel =
+    pro3dProvider === "tripo3d"
+      ? "Tripo3D Pro"
+      : pro3dProvider === "meshy"
+      ? "Meshy Pro"
+      : pro3dProvider === "local_gemini"
+      ? "3D Básico"
+      : "Cargando...";
+
+  const isProEngine = pro3dProvider === "tripo3d" || pro3dProvider === "meshy";
+
   return (
     <div className="flex flex-1 flex-col px-4 pb-10 pt-4">
       {/* Studio Top Bar */}
@@ -93,20 +116,27 @@ export function HomeGallery() {
           </div>
         </div>
 
-        <div
-          className="flex items-center gap-1.5 rounded-full border-2 border-[#18181B] bg-[#FDFBF7] px-2.5 py-1 text-[11px] font-semibold shadow-[0_2px_0_#18181B]"
-          title="Estado de conexión con Gemini IA"
-        >
-          <span
-            className={`h-2.5 w-2.5 rounded-full border border-[#18181B] ${
-              aiOnline === null
-                ? "bg-amber-400 animate-pulse"
-                : aiOnline
-                ? "bg-[#00AE42]"
-                : "bg-zinc-400"
-            }`}
-          />
-          <span>{aiOnline ? "IA Lista" : aiOnline === false ? "Modo Local" : "IA..."}</span>
+        <div className="flex flex-col items-end gap-1">
+          <div
+            className="flex items-center gap-1.5 rounded-full border-2 border-[#18181B] bg-[#FDFBF7] px-2.5 py-0.5 text-[10px] font-bold shadow-[0_2px_0_#18181B]"
+            title="Motor 3D activo"
+          >
+            <span
+              className={`h-2 w-2 rounded-full border border-[#18181B] ${
+                pro3dProvider === null
+                  ? "bg-amber-400 animate-pulse"
+                  : isProEngine
+                  ? "bg-[#00AE42]"
+                  : "bg-[#FF551A]"
+              }`}
+            />
+            <span>{engineLabel}</span>
+          </div>
+          {aiOnline !== null && (
+            <span className="font-[family-name:var(--font-jetbrains-mono)] text-[9px] font-semibold text-zinc-600">
+              {aiOnline ? "Gemini IA: OK" : "Gemini: Local"}
+            </span>
+          )}
         </div>
       </header>
 
@@ -120,17 +150,17 @@ export function HomeGallery() {
           />
           <div className="pointer-events-none absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-transparent via-[#FF551A]/70 to-transparent animate-laser-sweep" />
           <span className="absolute left-3 top-3 rounded-lg border-2 border-[#18181B] bg-[#FDFBF7] px-2.5 py-0.5 font-[family-name:var(--font-jetbrains-mono)] text-[10px] font-bold uppercase tracking-wider">
-            ESTUDIO MÓVIL v2.0
+            MOTOR 3D PRO 360°
           </span>
         </div>
 
         <div className="p-4">
           <h2 className="font-[family-name:var(--font-space-grotesk)] text-xl font-bold leading-tight">
-            Escanea con guía 360°, edita con IA e imprime en 3D
+            Escanea en 4 vistas, pule con IA e imprime en 3D
           </h2>
           <p className="mt-1.5 text-sm leading-snug text-zinc-700">
-            Captura personas, rostros u objetos paso a paso. Ajusta recorte,
-            giro, escala y pide retoques a la IA antes de mandar a <strong>Bambu Studio</strong>.
+            Haz de 1 a 4 fotos limpias (o usa <strong>Manos libres</strong>). Reconstruye
+            en 360° reales y exporta directo para <strong>Bambu Studio</strong>.
           </p>
 
           <div className="mt-4 flex flex-col gap-2.5">
@@ -139,7 +169,7 @@ export function HomeGallery() {
               className="tactile-btn flex w-full items-center justify-center gap-2 rounded-xl bg-[#FF551A] px-4 py-3.5 font-[family-name:var(--font-space-grotesk)] text-base font-bold text-white"
             >
               <Camera className="h-5 w-5" />
-              Nuevo escaneo 3D guiado
+              Nuevo escaneo 3D
             </Link>
 
             <button
@@ -159,11 +189,11 @@ export function HomeGallery() {
       <section className="animate-fade-up mt-4 grid grid-cols-3 gap-2">
         <div className="rounded-xl border-2 border-[#18181B] bg-[#FDFBF7] p-2.5 text-center shadow-[0_2px_0_#18181B]">
           <Camera className="mx-auto h-4 w-4 text-[#FF551A]" />
-          <p className="mt-1 text-[11px] font-bold leading-tight">Guía 360° en vivo</p>
+          <p className="mt-1 text-[11px] font-bold leading-tight">4 vistas o vídeo</p>
         </div>
         <div className="rounded-xl border-2 border-[#18181B] bg-[#FDFBF7] p-2.5 text-center shadow-[0_2px_0_#18181B]">
           <Sparkles className="mx-auto h-4 w-4 text-[#18181B]" />
-          <p className="mt-1 text-[11px] font-bold leading-tight">Edición 3D + IA</p>
+          <p className="mt-1 text-[11px] font-bold leading-tight">360° real + IA</p>
         </div>
         <div className="rounded-xl border-2 border-[#18181B] bg-[#FDFBF7] p-2.5 text-center shadow-[0_2px_0_#18181B]">
           <Printer className="mx-auto h-4 w-4 text-[#00AE42]" />
@@ -192,8 +222,8 @@ export function HomeGallery() {
               Todavía no tienes escaneos guardados
             </p>
             <p className="mt-1 text-xs text-zinc-600">
-              Pulsa <strong>Nuevo escaneo 3D guiado</strong> o prueba el modelo de ejemplo
-              para ver cómo funciona el editor avanzado y la exportación a Bambu Lab.
+              Pulsa <strong>Nuevo escaneo 3D</strong> o prueba el modelo de ejemplo
+              para ver cómo funciona el editor y la exportación a Bambu Lab.
             </p>
           </div>
         ) : (
@@ -223,9 +253,16 @@ export function HomeGallery() {
 
                   <div className="min-w-0 flex-1">
                     <Link href={`/editor/${proj.id}`} className="block">
-                      <h4 className="truncate font-[family-name:var(--font-space-grotesk)] text-sm font-bold">
-                        {proj.name}
-                      </h4>
+                      <div className="flex items-center gap-1.5">
+                        <h4 className="truncate font-[family-name:var(--font-space-grotesk)] text-sm font-bold">
+                          {proj.name}
+                        </h4>
+                        {proj.isPro3D && (
+                          <span className="shrink-0 rounded bg-[#00AE42] px-1.5 py-0.5 text-[9px] font-bold text-white">
+                            360°
+                          </span>
+                        )}
+                      </div>
                       <p className="text-xs text-zinc-600">
                         {cat.label} · {proj.editorParams.targetHeightMm} mm
                       </p>

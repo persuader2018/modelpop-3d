@@ -337,7 +337,7 @@ function computeDistanceToContour(
   return dist;
 }
 
-function createPlinthGeometry(
+export function createPlinthGeometry(
   shape: PlinthShape,
   widthMm: number,
   depthMm: number,
@@ -364,7 +364,7 @@ function createPlinthGeometry(
   return geom.toNonIndexed();
 }
 
-function mergeBufferGeometries(geometries: THREE.BufferGeometry[]): THREE.BufferGeometry {
+export function mergeBufferGeometries(geometries: THREE.BufferGeometry[]): THREE.BufferGeometry {
   const nonIndexed = geometries.map((g) => (g.index ? g.toNonIndexed() : g));
   let totalVerts = 0;
   for (const g of nonIndexed) {

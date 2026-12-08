@@ -1,5 +1,9 @@
 export type ScanCategory = "face" | "body" | "body_part" | "object";
 
+export type ViewSlotKey = "front" | "left" | "right" | "back";
+
+export type Pro3DProvider = "tripo3d" | "meshy" | "local_gemini";
+
 export type BambuPrinterModel = "A1_MINI" | "A1" | "P1S" | "X1C" | "H2D";
 
 export type PlinthShape = "none" | "circle" | "square" | "beveled";
@@ -113,6 +117,8 @@ export interface ModelProject {
   updatedAt: number;
   heroImageDataUrl: string | null;
   captures: CapturedMedia[];
+  glbBlob?: Blob | null;
+  isPro3D?: boolean;
   providerUsed: string;
   aiSummary: string;
   aiMarketingCopy: AiMarketingCopy;
