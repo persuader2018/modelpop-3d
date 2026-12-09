@@ -380,7 +380,7 @@ export function ModelViewport3D({
       </div>
 
       {measuredDistMm !== null && !aiScanning && (
-        <div className="pointer-events-none absolute bottom-3 left-3 z-20 rounded-lg border-2 border-[#18181B] bg-[#18181B] px-2.5 py-1 font-[family-name:var(--font-jetbrains-mono)] text-[11px] font-bold text-white shadow-[0_2px_0_#FF551A]">
+        <div className="pointer-events-none absolute left-3 top-10 z-20 rounded-lg border-2 border-[#18181B] bg-[#18181B] px-2.5 py-1 font-[family-name:var(--font-jetbrains-mono)] text-[11px] font-bold text-white shadow-[0_2px_0_#FF551A]">
           A ↔ B: {measuredDistMm.toFixed(1)} mm ({(measuredDistMm / 10).toFixed(2)} cm)
         </div>
       )}

@@ -215,7 +215,14 @@ export function ModelEditor3D({ projectId }: { projectId: string }) {
       Math.max(20, Math.round(oldSculptureH * ratio + plinthOffset))
     );
     const actualRatio = Math.max(20, nextTargetHeightMm - plinthOffset) / oldSculptureH;
-    updateParams({ targetHeightMm: nextTargetHeightMm }, true);
+    const patch: Partial<EditorParams> = { targetHeightMm: nextTargetHeightMm };
+    if (!normalizedGlb) {
+      patch.depthScaleMm = Math.min(
+        120,
+        Math.max(8, Math.round((p.depthScaleMm || 26) * actualRatio))
+      );
+    }
+    updateParams(patch, true);
 
     setMeasurePoints((prev) => {
       if (prev.length === 0) return prev;
@@ -875,9 +882,9 @@ export function ModelEditor3D({ projectId }: { projectId: string }) {
                       className="rounded-xl border-2 border-[#18181B] bg-[#F3F0E8] p-2"
                     >
                       <span className="block text-[10px] font-bold uppercase text-zinc-600">
-                        {dim.label}
+                        {dim.label} (mm)
                       </span>
-                      <div className="mt-1 flex items-baseline gap-1">
+                      <div className="mt-1">
                         <input
                           type="number"
                           min={10}
@@ -900,9 +907,8 @@ export function ModelEditor3D({ projectId }: { projectId: string }) {
                               e.currentTarget.blur();
                             }
                           }}
-                          className="w-full rounded-lg border border-[#18181B] bg-white px-1.5 py-1 font-[family-name:var(--font-jetbrains-mono)] text-xs font-bold focus:outline-none focus:ring-2 focus:ring-[#FF551A]"
+                          className="w-full rounded-lg border border-[#18181B] bg-white px-2 py-1 font-[family-name:var(--font-jetbrains-mono)] text-xs font-bold focus:outline-none focus:ring-2 focus:ring-[#FF551A]"
                         />
-                        <span className="text-[10px] font-bold text-zinc-600">mm</span>
                       </div>
                       <span className="mt-0.5 block font-[family-name:var(--font-jetbrains-mono)] text-[10px] text-zinc-500">
                         {(dim.value / 10).toFixed(1)} cm
