@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import {
   GEMINI_VISION_MODEL,
+  dataUrlToInlinePart,
   getGeminiClient,
   parseGeminiJson,
 } from "@/lib/gemini";
@@ -18,6 +19,7 @@ interface EditAiRequest {
   currentParams?: EditorParams;
   projectName?: string;
   category?: ScanCategory;
+  viewportSnapshot?: string;
 }
 
 function clamp(val: number, min: number, max: number): number {
@@ -49,7 +51,9 @@ function sanitizePatch(raw: Record<string, unknown>): Partial<EditorParams> {
   if (typeof raw.targetHeightMm === "number") patch.targetHeightMm = clamp(Math.round(raw.targetHeightMm), 40, 240);
   if (typeof raw.depthScaleMm === "number") patch.depthScaleMm = clamp(Math.round(raw.depthScaleMm), 10, 42);
   if (typeof raw.detailBoost === "number") patch.detailBoost = clamp(Number(raw.detailBoost.toFixed(2)), 0.6, 1.6);
-  if (typeof raw.smoothingPasses === "number") patch.smoothingPasses = clamp(Math.round(raw.smoothingPasses), 0, 6);
+  if (typeof raw.smoothingPasses === "number") patch.smoothingPasses = clamp(Math.round(raw.smoothingPasses), 0, 8);
+  if (typeof raw.removeIslands === "boolean") patch.removeIslands = raw.removeIslands;
+  if (typeof raw.spikeFilter === "boolean") patch.spikeFilter = raw.spikeFilter;
   if (typeof raw.plinthHeightMm === "number") patch.plinthHeightMm = clamp(Math.round(raw.plinthHeightMm), 4, 24);
   if (typeof raw.invertedRelief === "boolean") patch.invertedRelief = raw.invertedRelief;
 
@@ -81,14 +85,29 @@ function keywordFallbackEdit(instruction: string, current: EditorParams): {
   const patch: Partial<EditorParams> = {};
   const notes: string[] = [];
 
+  if (
+    txt.includes("fallo") ||
+    txt.includes("imperfe") ||
+    txt.includes("arregl") ||
+    txt.includes("pico") ||
+    txt.includes("limpi") ||
+    txt.includes("suelt") ||
+    txt.includes("repar")
+  ) {
+    patch.removeIslands = true;
+    patch.spikeFilter = true;
+    patch.smoothingPasses = clamp(Math.max(current.smoothingPasses || 2, 4), 2, 8);
+    notes.push("malla reparada y fallos suavizados");
+  }
   if (txt.includes("fondo") || txt.includes("solo") || txt.includes("sobr")) {
     patch.meshStyle = "isolated";
+    patch.removeIslands = true;
     patch.bgThreshold = clamp((current.bgThreshold || 0.24) + 0.08, 0.08, 0.65);
     notes.push("recorte de fondo reforzado");
   }
-  if (txt.includes("suav")) {
-    patch.smoothingPasses = clamp((current.smoothingPasses || 2) + 2, 1, 6);
-    notes.push("suavizado aumentado");
+  if (txt.includes("suav") || txt.includes("pul")) {
+    patch.smoothingPasses = clamp((current.smoothingPasses || 2) + 2, 2, 8);
+    notes.push("pulido y suavizado aumentados");
   }
   if (txt.includes("detall") || txt.includes("relieve") || txt.includes("profund")) {
     patch.depthScaleMm = clamp((current.depthScaleMm || 26) + 6, 10, 42);
@@ -160,9 +179,18 @@ export async function POST(request: Request) {
       return NextResponse.json({ ...fb, source: "fallback" });
     }
 
+    const snapshotPart = body.viewportSnapshot
+      ? dataUrlToInlinePart(body.viewportSnapshot)
+      : null;
+
     const paletteStr = FILAMENT_SWATCHES.map((s) => `${s.name}: ${s.hex}`).join(", ");
-    const prompt = `Eres el asistente de edición 3D de ModelPop 3D. Habla siempre en español de España, claro y sin tecnicismos.
+    const prompt = `Eres el asistente experto de reparación y edición 3D de ModelPop 3D. Habla siempre en español de España, claro y sin tecnicismos.
 El usuario está editando un modelo 3D llamado "${body.projectName || "Pieza"}" (categoría: ${body.category || "object"}).
+${
+  snapshotPart
+    ? "Se adjunta una captura actual de la vista 3D del modelo sobre la cama de impresión: obsérvala para detectar fallos de superficie, bultos, fragmentos sueltos, orientación, base o tamaño."
+    : ""
+}
 
 Parámetros actuales JSON:
 ${JSON.stringify(currentParams)}
@@ -171,6 +199,10 @@ Colores disponibles de filamento: ${paletteStr}
 Impresoras válidas: "A1_MINI", "A1", "P1S", "X1C", "H2D"
 Peanas válidas: "none", "circle", "square", "beveled"
 Estilos de malla: "isolated" (objeto 3D exento sin placa de fondo) | "relief" (con placa trasera)
+Reparación real de malla 3D disponible:
+- "removeIslands": true para borrar fragmentos sueltos o ruido flotante alrededor.
+- "spikeFilter": true para eliminar picos o bultos erróneos de la malla.
+- "smoothingPasses": 0..8 (4..7 pule y quita imperfecciones superficiales manteniendo el volumen).
 
 Instrucción del usuario: "${instruction}"
 
@@ -193,7 +225,9 @@ Devuelve ÚNICAMENTE un JSON válido con las claves que deban cambiar dentro de 
     "targetHeightMm": 40..240,
     "depthScaleMm": 10..42,
     "detailBoost": 0.6..1.6,
-    "smoothingPasses": 0..6,
+    "smoothingPasses": 0..8,
+    "removeIslands": true,
+    "spikeFilter": true,
     "plinthShape": "none|circle|square|beveled",
     "plinthHeightMm": 4..24,
     "baseColor": "#HEX",
@@ -201,12 +235,16 @@ Devuelve ÚNICAMENTE un JSON válido con las claves que deban cambiar dentro de 
     "printerModel": "A1_MINI|A1|P1S|X1C|H2D",
     "invertedRelief": false
   },
-  "explanation": "Explicación breve y amigable de 1 frase con lo que se ha modificado."
+  "explanation": "Explicación breve y amigable de 1 frase con lo que se ha reparado o modificado."
 }`;
+
+    const parts = snapshotPart
+      ? [snapshotPart, { text: prompt }]
+      : [{ text: prompt }];
 
     const response = await ai.models.generateContent({
       model: GEMINI_VISION_MODEL,
-      contents: [{ role: "user", parts: [{ text: prompt }] }],
+      contents: [{ role: "user", parts }],
       config: {
         temperature: 0.2,
         responseMimeType: "application/json",

@@ -15,6 +15,7 @@ interface ModelViewport3DProps {
   wireframe: boolean;
   aiScanning?: boolean;
   onToggleWireframe: () => void;
+  onRegisterSnapshot?: (fn: () => string | null) => void;
 }
 
 export function ModelViewport3D({
@@ -26,13 +27,26 @@ export function ModelViewport3D({
   wireframe,
   aiScanning = false,
   onToggleWireframe,
+  onRegisterSnapshot,
 }: ModelViewport3DProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
   const modelGroupRef = useRef<THREE.Group | null>(null);
   const bedGroupRef = useRef<THREE.Group | null>(null);
+
+  useEffect(() => {
+    if (!onRegisterSnapshot) return;
+    onRegisterSnapshot(() => {
+      if (!rendererRef.current || !sceneRef.current || !cameraRef.current) {
+        return null;
+      }
+      rendererRef.current.render(sceneRef.current, cameraRef.current);
+      return rendererRef.current.domElement.toDataURL("image/jpeg", 0.82);
+    });
+  }, [onRegisterSnapshot]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -41,7 +55,12 @@ export function ModelViewport3D({
     const width = container.clientWidth || 360;
     const height = container.clientHeight || 320;
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      alpha: true,
+      preserveDrawingBuffer: true,
+    });
+    rendererRef.current = renderer;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(width, height);
     renderer.setClearColor(0xfdfbf7, 1);
@@ -115,6 +134,7 @@ export function ModelViewport3D({
     return () => {
       cancelAnimationFrame(rafId);
       window.removeEventListener("resize", handleResize);
+      rendererRef.current = null;
       controls.dispose();
       renderer.dispose();
     };

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import * as THREE from "three";
 import {
@@ -17,6 +17,7 @@ import {
   Sliders,
   Sparkles,
   Undo2,
+  Wand2,
 } from "lucide-react";
 import { ExportSheet } from "@/components/ExportSheet";
 import { ModelViewport3D } from "@/components/ModelViewport3D";
@@ -57,6 +58,15 @@ const ONE_TAP_PRESETS: Array<{
   note: string;
 }> = [
   {
+    label: "Quitar fallos",
+    patch: {
+      removeIslands: true,
+      spikeFilter: true,
+      smoothingPasses: 4,
+    },
+    note: "Fallos eliminados, fragmentos sueltos limpiados y superficie pulida.",
+  },
+  {
     label: "Aplanar y centrar",
     patch: {
       clipBottomPct: 6,
@@ -86,11 +96,6 @@ const ONE_TAP_PRESETS: Array<{
     patch: { plinthShape: "circle", plinthHeightMm: 10, accentColor: "#2A2B2E" },
     note: "Peana circular grafito añadida bajo la pieza.",
   },
-  {
-    label: "Suavizar superficie",
-    patch: { smoothingPasses: 4, detailBoost: 1.0, depthScaleMm: 26 },
-    note: "Suavizado nivel 4 aplicado para pulir la superficie.",
-  },
 ];
 
 export function ModelEditor3D({ projectId }: { projectId: string }) {
@@ -107,7 +112,14 @@ export function ModelEditor3D({ projectId }: { projectId: string }) {
   const [history, setHistory] = useState<EditorParams[]>([]);
   const [aiPrompt, setAiPrompt] = useState("");
   const [aiApplying, setAiApplying] = useState(false);
+  const [refining3D, setRefining3D] = useState(false);
   const [aiMessage, setAiMessage] = useState<string | null>(null);
+  const [aiSource, setAiSource] = useState<"gemini" | "fallback" | null>(null);
+  const snapshotFnRef = useRef<(() => string | null) | null>(null);
+
+  const registerSnapshot = useCallback((fn: () => string | null) => {
+    snapshotFnRef.current = fn;
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -186,16 +198,19 @@ export function ModelEditor3D({ projectId }: { projectId: string }) {
     const previous = history[history.length - 1];
     setHistory((h) => h.slice(0, -1));
     updateParams(previous, false);
+    setAiSource(null);
     setAiMessage("Cambio anterior deshecho.");
   }
 
   async function handleAiEditSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!project || !aiPrompt.trim() || aiApplying) return;
+    if (!project || !aiPrompt.trim() || aiApplying || refining3D) return;
     setAiApplying(true);
     setAiMessage(null);
+    setAiSource(null);
 
     try {
+      const viewportSnapshot = snapshotFnRef.current?.() ?? undefined;
       const res = await fetch("/api/model/edit-ai", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -204,6 +219,7 @@ export function ModelEditor3D({ projectId }: { projectId: string }) {
           currentParams: project.editorParams,
           projectName: project.name,
           category: project.category,
+          viewportSnapshot,
         }),
       });
       const data = await res.json();
@@ -211,12 +227,123 @@ export function ModelEditor3D({ projectId }: { projectId: string }) {
         setAiMessage(data.error || "No se pudo aplicar el cambio. Prueba otra frase.");
       } else {
         updateParams(data.patch, true);
+        setAiSource(data.source === "gemini" ? "gemini" : "fallback");
         setAiMessage(data.explanation || "Modelo actualizado con IA.");
         setAiPrompt("");
       }
     } catch {
       setAiMessage("Error de conexión con la IA. Inténtalo de nuevo.");
     } finally {
+      setAiApplying(false);
+    }
+  }
+
+  async function handleRefineAndRegenerate3D() {
+    if (!project || aiApplying || refining3D) return;
+    setRefining3D(true);
+    setAiApplying(true);
+    setAiSource(null);
+    setAiMessage("Paso 1/2: Perfeccionando la imagen de referencia con Gemini IA...");
+
+    try {
+      const refineRes = await fetch("/api/model/refine-image", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          imageDataUrl: project.heroImageDataUrl,
+          instruction:
+            aiPrompt.trim() ||
+            "Corrige fallos, limpia bordes, elimina artefactos y mejora el volumen para impresión 3D.",
+          name: project.name,
+          category: project.category,
+        }),
+      });
+
+      const refineData = (await refineRes.json()) as {
+        refinedImageDataUrl?: string;
+        error?: string;
+      };
+
+      if (!refineRes.ok || !refineData.refinedImageDataUrl) {
+        setAiMessage(refineData.error || "No se pudo perfeccionar la imagen con Gemini.");
+        return;
+      }
+
+      const refinedImage = refineData.refinedImageDataUrl;
+      setAiMessage("Paso 2/2: Reconstruyendo geometría 3D limpia...");
+
+      const res3d = await fetch("/api/model/free-3d", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          engine: "hi3dgen",
+          images: [refinedImage],
+          name: project.name,
+          category: project.category,
+        }),
+      });
+
+      const data3d = (await res3d.json()) as {
+        modelUrl?: string;
+        provider?: string;
+        aiSummary?: string;
+        error?: string;
+      };
+
+      let nextBlob = project.glbBlob;
+      if (data3d.modelUrl) {
+        let glbRes: Response | null = null;
+        try {
+          glbRes = await fetch(data3d.modelUrl, { mode: "cors" });
+        } catch {
+          glbRes = null;
+        }
+        if (!glbRes || !glbRes.ok) {
+          glbRes = await fetch(
+            `/api/model/proxy-glb?url=${encodeURIComponent(data3d.modelUrl)}`
+          );
+        }
+        if (glbRes.ok) {
+          const downloadedBlob = await glbRes.blob();
+          if (downloadedBlob.size > 500) {
+            nextBlob = downloadedBlob;
+            const parsedGeom = await parseGlbBlobToNormalizedGeometry(downloadedBlob);
+            setNormalizedGlb((prev) => {
+              prev?.dispose();
+              return parsedGeom;
+            });
+          }
+        }
+      } else {
+        const fields = await extractSubjectFieldsFromImage(refinedImage);
+        setSubjectFields(fields);
+      }
+
+      const updatedProject: ModelProject = {
+        ...project,
+        heroImageDataUrl: refinedImage,
+        glbBlob: nextBlob,
+        editorParams: {
+          ...project.editorParams,
+          removeIslands: true,
+          spikeFilter: true,
+          smoothingPasses: Math.max(project.editorParams.smoothingPasses ?? 2, 3),
+        },
+        aiSummary: data3d.aiSummary || "Modelo perfeccionado y reconstruido con IA.",
+      };
+      await saveProject(updatedProject);
+      setProject(updatedProject);
+      setAiSource("gemini");
+      setAiMessage(
+        data3d.modelUrl
+          ? "Modelo 3D regenerado desde cero sin los fallos anteriores."
+          : "Imagen perfeccionada con Gemini y volumen 3D actualizado."
+      );
+      setAiPrompt("");
+    } catch {
+      setAiMessage("No se pudo completar la regeneración 3D. Inténtalo de nuevo.");
+    } finally {
+      setRefining3D(false);
       setAiApplying(false);
     }
   }
@@ -312,6 +439,7 @@ export function ModelEditor3D({ projectId }: { projectId: string }) {
         wireframe={wireframe}
         aiScanning={aiApplying}
         onToggleWireframe={() => setWireframe((v) => !v)}
+        onRegisterSnapshot={registerSnapshot}
       />
 
       {/* 6 Tactile Editor Tabs */}
@@ -357,22 +485,40 @@ export function ModelEditor3D({ projectId }: { projectId: string }) {
                 rows={2}
                 value={aiPrompt}
                 onChange={(e) => setAiPrompt(e.target.value)}
-                placeholder='Ej: "Ponlo en blanco puro, aplana la base, gíralo 20° y añade peana circular"'
+                placeholder='Ej: "Quita los fallos, suaviza la superficie, ponlo en blanco puro y añádele peana circular"'
                 className="w-full rounded-xl border-2 border-[#18181B] bg-white px-3 py-2 text-xs font-medium leading-snug focus:outline-none focus:ring-2 focus:ring-[#FF551A]"
               />
               <button
                 type="submit"
-                disabled={aiApplying || !aiPrompt.trim()}
+                disabled={aiApplying || refining3D || !aiPrompt.trim()}
                 className="tactile-btn-sm flex w-full items-center justify-center gap-2 rounded-xl bg-[#FF551A] py-2.5 text-xs font-bold text-white disabled:opacity-50"
               >
                 <Send className="h-3.5 w-3.5" />
-                {aiApplying ? "Aplicando mejora con IA..." : "Aplicar orden con IA"}
+                {aiApplying && !refining3D ? "Aplicando mejora con IA..." : "Aplicar orden con IA"}
+              </button>
+              <button
+                type="button"
+                onClick={handleRefineAndRegenerate3D}
+                disabled={aiApplying || refining3D}
+                className="tactile-btn-sm flex w-full items-center justify-center gap-2 rounded-xl bg-[#18181B] py-2 text-xs font-bold text-white disabled:opacity-50"
+              >
+                <Wand2 className="h-3.5 w-3.5 text-[#FF551A]" />
+                {refining3D
+                  ? "Perfeccionando y regenerando 3D..."
+                  : "Perfeccionar y regenerar 3D con IA"}
               </button>
             </form>
 
             {aiMessage && (
               <div className="rounded-xl border-2 border-[#18181B] bg-[#F3F0E8] px-3 py-2 text-xs font-medium text-[#18181B]">
-                <strong className="text-[#00AE42]">Listo:</strong> {aiMessage}
+                <strong className="text-[#00AE42]">
+                  {aiSource === "gemini"
+                    ? "Gemini IA:"
+                    : aiSource === "fallback"
+                      ? "Asistente:"
+                      : "Listo:"}
+                </strong>{" "}
+                {aiMessage}
               </div>
             )}
 
@@ -387,6 +533,7 @@ export function ModelEditor3D({ projectId }: { projectId: string }) {
                     type="button"
                     onClick={() => {
                       updateParams(preset.patch, true);
+                      setAiSource(null);
                       setAiMessage(preset.note);
                     }}
                     className="rounded-xl border-2 border-[#18181B] bg-[#F3F0E8] px-2.5 py-2 text-left text-[11px] font-bold hover:bg-[#E9E4D8]"
@@ -784,27 +931,58 @@ export function ModelEditor3D({ projectId }: { projectId: string }) {
               </div>
             )}
 
+            <div>
+              <div className="mb-1 flex justify-between text-xs font-semibold">
+                <span>Suavizado y pulido de malla</span>
+                <span className="font-[family-name:var(--font-jetbrains-mono)]">
+                  Nivel {params.smoothingPasses}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={8}
+                value={params.smoothingPasses}
+                onChange={(e) =>
+                  updateParams({ smoothingPasses: Number(e.target.value) })
+                }
+                className="studio-range w-full"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  updateParams({ removeIslands: !(params.removeIslands !== false) })
+                }
+                className={`rounded-xl border-2 border-[#18181B] px-2.5 py-2 text-left text-[11px] font-bold ${
+                  params.removeIslands !== false
+                    ? "bg-[#00AE42] text-white"
+                    : "bg-[#F3F0E8] text-[#18181B]"
+                }`}
+              >
+                {params.removeIslands !== false
+                  ? "✓ Sin fragmentos sueltos"
+                  : "Eliminar fragmentos"}
+              </button>
+              <button
+                type="button"
+                onClick={() => updateParams({ spikeFilter: !params.spikeFilter })}
+                className={`rounded-xl border-2 border-[#18181B] px-2.5 py-2 text-left text-[11px] font-bold ${
+                  params.spikeFilter
+                    ? "bg-[#00AE42] text-white"
+                    : "bg-[#F3F0E8] text-[#18181B]"
+                }`}
+              >
+                {params.spikeFilter
+                  ? "✓ Filtro de picos activo"
+                  : "Filtro de picos y fallos"}
+              </button>
+            </div>
+
             {!isGlbModel && (
               <>
-                <div>
-                  <div className="mb-1 flex justify-between text-xs font-semibold">
-                    <span>Suavizado de malla</span>
-                    <span className="font-[family-name:var(--font-jetbrains-mono)]">
-                      Nivel {params.smoothingPasses}
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={6}
-                    value={params.smoothingPasses}
-                    onChange={(e) =>
-                      updateParams({ smoothingPasses: Number(e.target.value) })
-                    }
-                    className="studio-range w-full"
-                  />
-                </div>
-
                 <div>
                   <div className="mb-1 flex justify-between text-xs font-semibold">
                     <span>Profundidad del volumen</span>

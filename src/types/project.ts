@@ -170,6 +170,8 @@ export interface EditorParams {
   depthScaleMm: number;
   detailBoost: number;
   smoothingPasses: number;
+  removeIslands: boolean;
+  spikeFilter: boolean;
   plinthShape: PlinthShape;
   plinthHeightMm: number;
   baseColor: string;
@@ -244,6 +246,8 @@ export const DEFAULT_EDITOR_PARAMS: EditorParams = {
   depthScaleMm: 26,
   detailBoost: 1.05,
   smoothingPasses: 2,
+  removeIslands: true,
+  spikeFilter: false,
   plinthShape: "none",
   plinthHeightMm: 10,
   baseColor: "#FFFFFF",
