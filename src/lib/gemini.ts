@@ -14,7 +14,9 @@ export function getGeminiClient(): GoogleGenAI | null {
   return cachedClient;
 }
 
-export const GEMINI_VISION_MODEL = "gemini-2.5-flash";
+export const GEMINI_VISION_MODEL = "gemini-3.5-flash";
+export const GEMINI_VISION_FALLBACK_MODEL = "gemini-3.5-flash-lite";
+export const GEMINI_IMAGE_MODEL = "gemini-3.1-flash-image";
 
 /**
  * Parses a base64 data URL (data:image/jpeg;base64,...) into Gemini inlineData part.

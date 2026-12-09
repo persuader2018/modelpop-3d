@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
-import { dataUrlToInlinePart, getGeminiClient } from "@/lib/gemini";
+import {
+  GEMINI_IMAGE_MODEL,
+  dataUrlToInlinePart,
+  getGeminiClient,
+} from "@/lib/gemini";
 
 export const maxDuration = 45;
 
@@ -50,7 +54,7 @@ export async function POST(request: Request) {
     ].join("\n");
 
     const response = await ai.models.generateContent({
-      model: "gemini-2.5-flash-image",
+      model: GEMINI_IMAGE_MODEL,
       contents: [
         {
           role: "user",

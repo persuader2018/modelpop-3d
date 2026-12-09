@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import {
+  GEMINI_VISION_FALLBACK_MODEL,
   GEMINI_VISION_MODEL,
   dataUrlToInlinePart,
   getGeminiClient,
@@ -242,19 +243,40 @@ Devuelve ÚNICAMENTE un JSON válido con las claves que deban cambiar dentro de 
       ? [snapshotPart, { text: prompt }]
       : [{ text: prompt }];
 
-    const response = await ai.models.generateContent({
-      model: GEMINI_VISION_MODEL,
-      contents: [{ role: "user", parts }],
-      config: {
-        temperature: 0.2,
-        responseMimeType: "application/json",
-      },
-    });
+    let rawText = "";
+    try {
+      const response = await ai.models.generateContent({
+        model: GEMINI_VISION_MODEL,
+        contents: [{ role: "user", parts }],
+        config: {
+          temperature: 0.2,
+          responseMimeType: "application/json",
+        },
+      });
+      rawText = response.text || "";
+    } catch (primaryErr) {
+      console.error("edit-ai primary Gemini model error:", primaryErr);
+      try {
+        const fallbackResp = await ai.models.generateContent({
+          model: GEMINI_VISION_FALLBACK_MODEL,
+          contents: [{ role: "user", parts }],
+          config: {
+            temperature: 0.2,
+            responseMimeType: "application/json",
+          },
+        });
+        rawText = fallbackResp.text || "";
+      } catch (secondaryErr) {
+        console.error("edit-ai fallback Gemini model error:", secondaryErr);
+        const fb = keywordFallbackEdit(instruction, currentParams);
+        return NextResponse.json({ ...fb, source: "fallback" });
+      }
+    }
 
     const parsed = parseGeminiJson<{
       patch?: Record<string, unknown>;
       explanation?: string;
-    }>(response.text || "");
+    }>(rawText);
 
     if (!parsed || !parsed.patch) {
       const fb = keywordFallbackEdit(instruction, currentParams);
