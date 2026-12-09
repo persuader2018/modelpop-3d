@@ -12,10 +12,12 @@ import {
   Palette,
   Printer,
   RotateCw,
+  Ruler,
   Scissors,
   Send,
   Sliders,
   Sparkles,
+  Trash2,
   Undo2,
   Wand2,
 } from "lucide-react";
@@ -115,6 +117,13 @@ export function ModelEditor3D({ projectId }: { projectId: string }) {
   const [refining3D, setRefining3D] = useState(false);
   const [aiMessage, setAiMessage] = useState<string | null>(null);
   const [aiSource, setAiSource] = useState<"gemini" | "fallback" | null>(null);
+  const [measureMode, setMeasureMode] = useState(false);
+  const [measurePoints, setMeasurePoints] = useState<Array<[number, number, number]>>([]);
+  const [desiredDistanceMm, setDesiredDistanceMm] = useState("");
+  const [editingAxis, setEditingAxis] = useState<{
+    axis: "width" | "depth" | "height";
+    value: string;
+  } | null>(null);
   const snapshotFnRef = useRef<(() => string | null) | null>(null);
 
   const registerSnapshot = useCallback((fn: () => string | null) => {
@@ -175,6 +184,72 @@ export function ModelEditor3D({ projectId }: { projectId: string }) {
     return calculatePrintStats(built.mergedGeometry, project.editorParams);
   }, [project, built]);
 
+  const measuredDistanceMm = useMemo(() => {
+    if (measurePoints.length !== 2) return null;
+    const [a, b] = measurePoints;
+    return Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+  }, [measurePoints]);
+
+  const handlePickMeasurePoint = useCallback((point: [number, number, number]) => {
+    setMeasurePoints((prev) => {
+      const next = prev.length >= 2 ? [point] : [...prev, point];
+      if (next.length === 2) {
+        const dist = Math.hypot(
+          next[1][0] - next[0][0],
+          next[1][1] - next[0][1],
+          next[1][2] - next[0][2]
+        );
+        setDesiredDistanceMm(dist.toFixed(1));
+      }
+      return next;
+    });
+  }, []);
+
+  function applyScaleRatio(ratio: number) {
+    if (!project || !Number.isFinite(ratio) || ratio <= 0.05 || ratio >= 20) return;
+    const p = project.editorParams;
+    const plinthOffset = p.plinthShape !== "none" ? Math.max(2, p.plinthHeightMm) : 0;
+    const oldSculptureH = Math.max(20, p.targetHeightMm - plinthOffset);
+    const nextTargetHeightMm = Math.min(
+      260,
+      Math.max(20, Math.round(oldSculptureH * ratio + plinthOffset))
+    );
+    const actualRatio = Math.max(20, nextTargetHeightMm - plinthOffset) / oldSculptureH;
+    updateParams({ targetHeightMm: nextTargetHeightMm }, true);
+
+    setMeasurePoints((prev) => {
+      if (prev.length === 0) return prev;
+      const ax = p.posXMm || 0;
+      const ay = p.posYMm || 0;
+      const az = p.posZMm || 0;
+      return prev.map(([x, y, z]) => [
+        ax + (x - ax) * actualRatio,
+        ay + (y - ay) * actualRatio,
+        az + (z - az) * actualRatio,
+      ]);
+    });
+  }
+
+  function commitAxisScale(axis: "width" | "depth" | "height") {
+    if (!editingAxis || editingAxis.axis !== axis || !stats) {
+      setEditingAxis(null);
+      return;
+    }
+    const parsed = Number(editingAxis.value.replace(",", "."));
+    const currentVal =
+      axis === "width"
+        ? stats.widthMm
+        : axis === "depth"
+          ? stats.depthMm
+          : stats.heightMm;
+    setEditingAxis(null);
+    if (!Number.isFinite(parsed) || parsed < 10 || parsed > 300 || currentVal <= 0) {
+      return;
+    }
+    if (Math.abs(parsed - currentVal) < 0.2) return;
+    applyScaleRatio(parsed / currentVal);
+  }
+
   function updateParams(patch: Partial<EditorParams>, recordHistory = true) {
     setProject((prev) => {
       if (!prev) return prev;
@@ -198,6 +273,7 @@ export function ModelEditor3D({ projectId }: { projectId: string }) {
     const previous = history[history.length - 1];
     setHistory((h) => h.slice(0, -1));
     updateParams(previous, false);
+    setMeasurePoints([]);
     setAiSource(null);
     setAiMessage("Cambio anterior deshecho.");
   }
@@ -438,7 +514,17 @@ export function ModelEditor3D({ projectId }: { projectId: string }) {
         printerModel={params.printerModel}
         wireframe={wireframe}
         aiScanning={aiApplying}
+        measureMode={measureMode}
+        measurePoints={measurePoints}
         onToggleWireframe={() => setWireframe((v) => !v)}
+        onToggleMeasureMode={() => {
+          setMeasureMode((prev) => {
+            const next = !prev;
+            if (next) setActiveTab("scale");
+            return next;
+          });
+        }}
+        onPickMeasurePoint={handlePickMeasurePoint}
         onRegisterSnapshot={registerSnapshot}
       />
 
@@ -766,21 +852,166 @@ export function ModelEditor3D({ projectId }: { projectId: string }) {
             </div>
 
             <div>
+              <p className="mb-1.5 text-xs font-semibold">
+                Medidas totales (edita cualquier lado en mm)
+              </p>
+              <div className="grid grid-cols-3 gap-2">
+                {(
+                  [
+                    { axis: "width" as const, label: "Ancho", value: stats?.widthMm ?? 0 },
+                    { axis: "depth" as const, label: "Fondo", value: stats?.depthMm ?? 0 },
+                    { axis: "height" as const, label: "Alto", value: stats?.heightMm ?? 0 },
+                  ]
+                ).map((dim) => {
+                  const isEditing = editingAxis?.axis === dim.axis;
+                  const inputVal = isEditing
+                    ? editingAxis.value
+                    : dim.value > 0
+                      ? String(dim.value)
+                      : "";
+                  return (
+                    <div
+                      key={dim.axis}
+                      className="rounded-xl border-2 border-[#18181B] bg-[#F3F0E8] p-2"
+                    >
+                      <span className="block text-[10px] font-bold uppercase text-zinc-600">
+                        {dim.label}
+                      </span>
+                      <div className="mt-1 flex items-baseline gap-1">
+                        <input
+                          type="number"
+                          min={10}
+                          max={300}
+                          step={0.5}
+                          aria-label={`${dim.label} en milímetros`}
+                          value={inputVal}
+                          onFocus={() =>
+                            setEditingAxis({
+                              axis: dim.axis,
+                              value: dim.value > 0 ? String(dim.value) : "",
+                            })
+                          }
+                          onChange={(e) =>
+                            setEditingAxis({ axis: dim.axis, value: e.target.value })
+                          }
+                          onBlur={() => commitAxisScale(dim.axis)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.currentTarget.blur();
+                            }
+                          }}
+                          className="w-full rounded-lg border border-[#18181B] bg-white px-1.5 py-1 font-[family-name:var(--font-jetbrains-mono)] text-xs font-bold focus:outline-none focus:ring-2 focus:ring-[#FF551A]"
+                        />
+                        <span className="text-[10px] font-bold text-zinc-600">mm</span>
+                      </div>
+                      <span className="mt-0.5 block font-[family-name:var(--font-jetbrains-mono)] text-[10px] text-zinc-500">
+                        {(dim.value / 10).toFixed(1)} cm
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
               <div className="mb-1 flex justify-between text-xs font-semibold">
                 <span>Altura final del modelo</span>
                 <span className="font-[family-name:var(--font-jetbrains-mono)]">
-                  {params.targetHeightMm} mm
+                  {params.targetHeightMm} mm ({(params.targetHeightMm / 10).toFixed(1)} cm)
                 </span>
               </div>
               <input
                 type="range"
-                min={40}
-                max={240}
-                step={5}
+                min={20}
+                max={260}
+                step={1}
                 value={params.targetHeightMm}
                 onChange={(e) => updateParams({ targetHeightMm: Number(e.target.value) })}
                 className="studio-range w-full"
               />
+            </div>
+
+            <div className="space-y-2.5 rounded-xl border-2 border-[#18181B] bg-[#F3F0E8] p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5 text-xs font-bold">
+                  <Ruler className="h-4 w-4 text-[#FF551A]" />
+                  Regla 3D (medir entre 2 puntos)
+                </span>
+                {measurePoints.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMeasurePoints([]);
+                      setDesiredDistanceMm("");
+                    }}
+                    className="flex items-center gap-1 rounded-lg border border-[#18181B] bg-white px-2 py-0.5 text-[10px] font-bold"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    Borrar
+                  </button>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setMeasureMode((v) => !v)}
+                className={`tactile-btn-sm flex w-full items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-bold ${
+                  measureMode
+                    ? "bg-[#FF551A] text-white"
+                    : "bg-white text-[#18181B]"
+                }`}
+              >
+                <Ruler className="h-3.5 w-3.5" />
+                {measureMode
+                  ? "Regla activa (toca 2 puntos en la pieza)"
+                  : "Activar regla 3D (2 puntos)"}
+              </button>
+
+              <p className="text-[11px] font-medium text-zinc-700">
+                {measurePoints.length === 0
+                  ? "Activa la regla y toca el punto A y el punto B sobre el modelo 3D (puedes girarlo entre medias)."
+                  : measurePoints.length === 1
+                    ? "Punto A marcado. Ahora toca el punto B en la pieza."
+                    : "Medida completada. Puedes ajustar toda la pieza a su tamaño real abajo."}
+              </p>
+
+              {measuredDistanceMm !== null && (
+                <div className="space-y-2 rounded-xl border-2 border-[#18181B] bg-white p-2.5">
+                  <div className="flex items-center justify-between text-xs font-bold">
+                    <span>Distancia medida (A ↔ B):</span>
+                    <span className="font-[family-name:var(--font-jetbrains-mono)] text-[#FF551A]">
+                      {measuredDistanceMm.toFixed(1)} mm ({(measuredDistanceMm / 10).toFixed(2)} cm)
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      min={2}
+                      max={300}
+                      step={0.5}
+                      placeholder="Medida real (mm)"
+                      aria-label="Medida real deseada en milímetros"
+                      value={desiredDistanceMm}
+                      onChange={(e) => setDesiredDistanceMm(e.target.value)}
+                      className="w-full rounded-lg border-2 border-[#18181B] bg-[#FDFBF7] px-2.5 py-1.5 font-[family-name:var(--font-jetbrains-mono)] text-xs font-bold focus:outline-none focus:ring-2 focus:ring-[#00AE42]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const target = Number(desiredDistanceMm.replace(",", "."));
+                        if (!Number.isFinite(target) || target <= 0 || measuredDistanceMm <= 0) {
+                          return;
+                        }
+                        applyScaleRatio(target / measuredDistanceMm);
+                      }}
+                      className="tactile-btn-sm shrink-0 rounded-lg bg-[#00AE42] px-3 py-1.5 text-xs font-bold text-white"
+                    >
+                      Ajustar escala
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         )}
