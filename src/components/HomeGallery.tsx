@@ -23,7 +23,6 @@ import {
   BAMBU_PRINTERS,
   CATEGORY_LABELS,
   type ModelProject,
-  type Pro3DProvider,
 } from "@/types/project";
 
 export function HomeGallery() {
@@ -31,7 +30,6 @@ export function HomeGallery() {
   const [projects, setProjects] = useState<ModelProject[]>([]);
   const [loading, setLoading] = useState(true);
   const [aiOnline, setAiOnline] = useState<boolean | null>(null);
-  const [pro3dProvider, setPro3dProvider] = useState<Pro3DProvider | null>(null);
   const [creatingDemo, setCreatingDemo] = useState(false);
 
   useEffect(() => {
@@ -49,13 +47,11 @@ export function HomeGallery() {
       .then((data) => {
         if (active) {
           setAiOnline(Boolean(data?.geminiConfigured));
-          setPro3dProvider((data?.pro3dProvider as Pro3DProvider) || "local_gemini");
         }
       })
       .catch(() => {
         if (active) {
           setAiOnline(false);
-          setPro3dProvider("local_gemini");
         }
       });
 
@@ -85,9 +81,8 @@ export function HomeGallery() {
     setProjects(await listProjects());
   }
 
-  const engineLabel =
-    pro3dProvider === null ? "Motores..." : "5 Motores 3D";
-  const isProEngine = pro3dProvider !== null;
+  const engineLabel = "5 Motores Gratis";
+  const isProEngine = true;
 
   return (
     <div className="flex flex-1 flex-col px-4 pb-10 pt-4">
@@ -116,11 +111,7 @@ export function HomeGallery() {
           >
             <span
               className={`h-2 w-2 rounded-full border border-[#18181B] ${
-                pro3dProvider === null
-                  ? "bg-amber-400 animate-pulse"
-                  : isProEngine
-                  ? "bg-[#00AE42]"
-                  : "bg-[#FF551A]"
+                isProEngine ? "bg-[#00AE42]" : "bg-[#FF551A]"
               }`}
             />
             <span>{engineLabel}</span>

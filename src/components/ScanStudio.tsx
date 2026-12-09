@@ -26,7 +26,6 @@ import {
   DEFAULT_EDITOR_PARAMS,
   ENGINE_OPTIONS,
   type CapturedMedia,
-  type EngineAvailabilityMap,
   type ModelProject,
   type Pro3DProvider,
   type ScanCategory,
@@ -40,8 +39,8 @@ const CATEGORY_ICONS: Record<ScanCategory, typeof User> = {
   object: Box,
 };
 
-const VIEW_SLOTS: Array<{ key: ViewSlotKey; label: string; required?: boolean }> = [
-  { key: "front", label: "1. Frontal", required: true },
+const VIEW_SLOTS: Array<{ key: ViewSlotKey; label: string }> = [
+  { key: "front", label: "1. Frontal*" },
   { key: "left", label: "2. Izquierda" },
   { key: "right", label: "3. Derecha" },
   { key: "back", label: "4. Trasera" },
@@ -71,7 +70,7 @@ async function fileToCompressedDataUrl(file: File, maxDim = 1024): Promise<strin
   }
 }
 
-async function extractFourFramesFromVideo(file: File): Promise<string[]> {
+async function extractFramesFromVideo(file: File, count: number): Promise<string[]> {
   const url = URL.createObjectURL(file);
   const video = document.createElement("video");
   video.muted = true;
@@ -102,10 +101,10 @@ async function extractFourFramesFromVideo(file: File): Promise<string[]> {
     canvas.height = Math.max(320, Math.round(vh * scale));
     const ctx = canvas.getContext("2d");
 
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < count; i++) {
       const targetTime = Math.min(
         Math.max(0, duration - 0.08),
-        (duration / 5) * (i + 1)
+        (duration / (count + 1)) * (i + 1)
       );
       video.currentTime = targetTime;
       await new Promise<void>((resolve) => {
@@ -132,12 +131,19 @@ export function ScanStudio() {
   const streamRef = useRef<MediaStream | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  const [category, setCategory] = useState<ScanCategory>("body_part");
-  const [projectName, setProjectName] = useState("Escaneo Mano");
-  const [facingMode, setFacingMode] = useState<"environment" | "user">("user");
+  const [category, setCategory] = useState<ScanCategory>("object");
+  const [projectName, setProjectName] = useState("Escaneo Objeto");
+  const [selectedEngine, setSelectedEngine] = useState<Pro3DProvider>("hi3dgen");
+  const [cleanWithGemini, setCleanWithGemini] = useState(true);
+  const [geminiAvailable, setGeminiAvailable] = useState(true);
+  const [hfTokenConfigured, setHfTokenConfigured] = useState(false);
+
+  const [facingMode, setFacingMode] = useState<"environment" | "user">("environment");
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [captureMode, setCaptureMode] = useState<"photo" | "handsfree" | "video">("photo");
+
+  // Unified photo storage: 4-slot map (for four_views) + list (for single & multi_six)
   const [activeSlot, setActiveSlot] = useState<ViewSlotKey>("front");
   const [slots, setSlots] = useState<ViewSlotsState>({
     front: null,
@@ -145,21 +151,11 @@ export function ScanStudio() {
     right: null,
     back: null,
   });
+  const [photoGallery, setPhotoGallery] = useState<string[]>([]);
 
   const [countdown, setCountdown] = useState<number | null>(null);
   const [isRecording, setIsRecording] = useState(false);
   const [uploadingFiles, setUploadingFiles] = useState(false);
-
-  const [selectedEngine, setSelectedEngine] = useState<Pro3DProvider>("hunyuan_hf");
-  const [cleanWithGemini, setCleanWithGemini] = useState(true);
-  const [geminiAvailable, setGeminiAvailable] = useState(true);
-  const [enginesMap, setEnginesMap] = useState<EngineAvailabilityMap>({
-    hunyuan_hf: { available: true, note: "Gratis" },
-    local_gemini: { available: true, note: "Siempre listo" },
-    tripo3d: { available: false, note: "Falta clave" },
-    meshy: { available: false, note: "Falta clave" },
-    fal_trellis: { available: false, note: "Falta clave" },
-  });
 
   const [building, setBuilding] = useState(false);
   const [buildProgress, setBuildProgress] = useState(0);
@@ -167,16 +163,28 @@ export function ScanStudio() {
   const [statusError, setStatusError] = useState<string | null>(null);
   const [failedEngine, setFailedEngine] = useState<Pro3DProvider | null>(null);
 
+  const engineMeta =
+    ENGINE_OPTIONS.find((e) => e.id === selectedEngine) || ENGINE_OPTIONS[0];
+
   useEffect(() => {
+    const onPageShow = () => {
+      setBuilding(false);
+      setBuildProgress(0);
+      setBuildStage("");
+    };
+    window.addEventListener("pageshow", onPageShow);
+
     fetch("/api/health")
       .then((r) => r.json())
       .then((d) => {
-        if (d?.engines) setEnginesMap(d.engines as EngineAvailabilityMap);
-        if (typeof d?.geminiConfigured === "boolean") {
-          setGeminiAvailable(d.geminiConfigured);
-        }
+        if (typeof d?.geminiConfigured === "boolean") setGeminiAvailable(d.geminiConfigured);
+        if (typeof d?.hfTokenConfigured === "boolean") setHfTokenConfigured(d.hfTokenConfigured);
       })
       .catch(() => undefined);
+
+    return () => {
+      window.removeEventListener("pageshow", onPageShow);
+    };
   }, []);
 
   const stopAllTimers = useCallback(() => {
@@ -202,7 +210,7 @@ export function ScanStudio() {
     setCameraError(null);
     if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
       setCameraError(
-        "No se puede abrir la cámara aquí. Puedes subir fotos o vídeo desde tu galería."
+        "No se puede abrir la cámara aquí. Sube fotos o vídeo desde tu galería abajo."
       );
       return;
     }
@@ -223,7 +231,7 @@ export function ScanStudio() {
       setCameraActive(true);
     } catch {
       setCameraError(
-        "No se pudo activar la cámara. Revisa los permisos o sube fotos/vídeo abajo."
+        "No se pudo activar la cámara. Revisa permisos o sube fotos/vídeo abajo."
       );
     }
   }
@@ -257,21 +265,72 @@ export function ScanStudio() {
     return order[(startIdx + 1) % 4];
   }
 
+  function addCapturedImage(dataUrl: string) {
+    if (engineMeta.captureLayout === "four_views") {
+      setSlots((prev) => {
+        const updated = { ...prev, [activeSlot]: dataUrl };
+        setActiveSlot(advanceNextSlot(activeSlot, updated));
+        return updated;
+      });
+    } else if (engineMeta.captureLayout === "single") {
+      setPhotoGallery([dataUrl]);
+      setSlots((prev) => ({ ...prev, front: dataUrl }));
+    } else {
+      setPhotoGallery((prev) => [...prev, dataUrl].slice(0, engineMeta.maxPhotos));
+      setSlots((prev) => ({ ...prev, front: prev.front || dataUrl }));
+    }
+  }
+
   function handleSnapPhoto() {
     const dataUrl = grabCurrentVideoFrame();
     if (!dataUrl) return;
-    setSlots((prev) => {
-      const updated = { ...prev, [activeSlot]: dataUrl };
-      setActiveSlot(advanceNextSlot(activeSlot, updated));
-      return updated;
-    });
+    addCapturedImage(dataUrl);
   }
 
-  function handleHandsFreeAutoFill() {
+  function runTimedCapture(isHandsFree: boolean) {
     if (isRecording || countdown !== null) {
       stopAllTimers();
       return;
     }
+    const targetCount = engineMeta.maxPhotos;
+
+    const beginCapture = () => {
+      setIsRecording(true);
+      const order: ViewSlotKey[] = ["front", "left", "back", "right"];
+      let count = 0;
+
+      const grabOne = () => {
+        const frame = grabCurrentVideoFrame();
+        if (!frame) return;
+        if (engineMeta.captureLayout === "four_views") {
+          const key = order[count % 4];
+          setSlots((prev) => ({ ...prev, [key]: frame }));
+        } else if (engineMeta.captureLayout === "single") {
+          setPhotoGallery([frame]);
+          setSlots((prev) => ({ ...prev, front: frame }));
+          stopAllTimers();
+          return;
+        } else {
+          setPhotoGallery((prev) => [...prev, frame].slice(0, targetCount));
+          setSlots((prev) => ({ ...prev, front: prev.front || frame }));
+        }
+        count += 1;
+        if (count >= targetCount) {
+          stopAllTimers();
+        }
+      };
+
+      grabOne();
+      if (targetCount > 1) {
+        timerRef.current = setInterval(grabOne, 1600);
+      }
+    };
+
+    if (!isHandsFree) {
+      beginCapture();
+      return;
+    }
+
     let sec = 3;
     setCountdown(sec);
     timerRef.current = setInterval(() => {
@@ -282,65 +341,11 @@ export function ScanStudio() {
           timerRef.current = null;
         }
         setCountdown(null);
-        setIsRecording(true);
-
-        const order: ViewSlotKey[] = ["front", "left", "back", "right"];
-        let idx = 0;
-        const first = grabCurrentVideoFrame();
-        if (first) {
-          setSlots((prev) => ({ ...prev, front: first }));
-          idx = 1;
-        }
-
-        timerRef.current = setInterval(() => {
-          if (idx >= order.length) {
-            stopAllTimers();
-            return;
-          }
-          const frame = grabCurrentVideoFrame();
-          const key = order[idx];
-          if (frame) {
-            setSlots((prev) => ({ ...prev, [key]: frame }));
-          }
-          idx += 1;
-          if (idx >= order.length) {
-            stopAllTimers();
-          }
-        }, 2000);
+        beginCapture();
       } else {
         setCountdown(sec);
       }
     }, 1000);
-  }
-
-  function handleVideoToggle() {
-    if (isRecording) {
-      stopAllTimers();
-      return;
-    }
-    setIsRecording(true);
-    const order: ViewSlotKey[] = ["front", "left", "back", "right"];
-    let idx = 0;
-    const first = grabCurrentVideoFrame();
-    if (first) {
-      setSlots((prev) => ({ ...prev, front: first }));
-      idx = 1;
-    }
-    timerRef.current = setInterval(() => {
-      if (idx >= order.length) {
-        stopAllTimers();
-        return;
-      }
-      const frame = grabCurrentVideoFrame();
-      const key = order[idx];
-      if (frame) {
-        setSlots((prev) => ({ ...prev, [key]: frame }));
-      }
-      idx += 1;
-      if (idx >= order.length) {
-        stopAllTimers();
-      }
-    }, 1800);
   }
 
   async function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
@@ -356,7 +361,8 @@ export function ScanStudio() {
       const collected: string[] = [];
       for (const file of files) {
         if (file.type.startsWith("video/")) {
-          const frames = await extractFourFramesFromVideo(file);
+          const desired = engineMeta.captureLayout === "single" ? 1 : engineMeta.maxPhotos;
+          const frames = await extractFramesFromVideo(file, desired);
           collected.push(...frames);
         } else if (file.type.startsWith("image/")) {
           const dataUrl = await fileToCompressedDataUrl(file);
@@ -365,26 +371,35 @@ export function ScanStudio() {
       }
 
       if (collected.length > 0) {
-        setSlots((prev) => {
-          const next = { ...prev };
-          const order: ViewSlotKey[] = ["front", "left", "right", "back"];
-          if (collected.length === 1) {
-            next[activeSlot] = collected[0];
-            setActiveSlot(advanceNextSlot(activeSlot, next));
-            return next;
-          }
-          let cursor = 0;
-          for (const key of order) {
-            if (!next[key] && cursor < collected.length) {
-              next[key] = collected[cursor++];
+        if (engineMeta.captureLayout === "single") {
+          setPhotoGallery([collected[0]]);
+          setSlots((prev) => ({ ...prev, front: collected[0] }));
+        } else if (engineMeta.captureLayout === "four_views") {
+          setSlots((prev) => {
+            const next = { ...prev };
+            const order: ViewSlotKey[] = ["front", "left", "right", "back"];
+            if (collected.length === 1) {
+              next[activeSlot] = collected[0];
+              setActiveSlot(advanceNextSlot(activeSlot, next));
+              return next;
             }
-          }
-          let idx = 0;
-          while (cursor < collected.length && idx < order.length) {
-            next[order[idx++]] = collected[cursor++];
-          }
-          return next;
-        });
+            let cursor = 0;
+            for (const key of order) {
+              if (!next[key] && cursor < collected.length) {
+                next[key] = collected[cursor++];
+              }
+            }
+            let idx = 0;
+            while (cursor < collected.length && idx < order.length) {
+              next[order[idx++]] = collected[cursor++];
+            }
+            return next;
+          });
+          setPhotoGallery((prev) => [...prev, ...collected].slice(0, 6));
+        } else {
+          setPhotoGallery((prev) => [...prev, ...collected].slice(0, 6));
+          setSlots((prev) => ({ ...prev, front: prev.front || collected[0] }));
+        }
       }
     } catch {
       setStatusError("No se pudo leer el archivo. Prueba con JPG, PNG o MP4.");
@@ -393,30 +408,72 @@ export function ScanStudio() {
     }
   }
 
+  // Resolve available images regardless of layout so switching engines NEVER loses user photos
+  function getActiveImages(): {
+    front: string | null;
+    allImages: string[];
+    viewsPayload: Partial<Record<ViewSlotKey, string>>;
+  } {
+    const slotImages = VIEW_SLOTS.map((s) => slots[s.key]).filter((v): v is string => Boolean(v));
+    const combined = Array.from(new Set([...slotImages, ...photoGallery])).slice(0, 6);
+    const front = slots.front || combined[0] || null;
+    return {
+      front,
+      allImages: combined,
+      viewsPayload: {
+        ...(front ? { front } : {}),
+        ...(slots.left ? { left: slots.left } : {}),
+        ...(slots.right ? { right: slots.right } : {}),
+        ...(slots.back ? { back: slots.back } : {}),
+      },
+    };
+  }
+
+  async function downloadGlbWithFallback(modelUrl: string): Promise<Blob> {
+    // 1. Try direct browser download first (bypasses Vercel 4.5MB serverless response limit)
+    try {
+      const directRes = await fetch(modelUrl, { mode: "cors" });
+      if (directRes.ok) {
+        return await directRes.blob();
+      }
+    } catch {
+      // Fallback to same-origin proxy below
+    }
+
+    const proxyRes = await fetch(
+      `/api/model/proxy-glb?url=${encodeURIComponent(modelUrl)}`
+    );
+    if (!proxyRes.ok) {
+      throw new Error("No se pudo descargar el archivo .glb del servidor 3D.");
+    }
+    return await proxyRes.blob();
+  }
+
   async function handleBuildModel(overrideEngine?: Pro3DProvider) {
-    if (!slots.front) return;
+    const { front, allImages, viewsPayload } = getActiveImages();
+    if (!front) return;
+
     const engineToUse = overrideEngine || selectedEngine;
     if (overrideEngine) setSelectedEngine(overrideEngine);
 
     stopCamera();
     setBuilding(true);
-    setBuildProgress(8);
+    setBuildProgress(10);
     setStatusError(null);
     setFailedEngine(null);
 
     try {
-      let preparedFront = slots.front;
+      let preparedFront = front;
 
-      // Optional Gemini background & studio light cleaning
       if (cleanWithGemini && geminiAvailable) {
         setBuildStage("Limpiando fondo e iluminación con Gemini...");
-        setBuildProgress(15);
+        setBuildProgress(20);
         try {
           const cleanRes = await fetch("/api/model/clean-image", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-              imageDataUrl: slots.front,
+              imageDataUrl: front,
               category,
             }),
           });
@@ -425,147 +482,57 @@ export function ScanStudio() {
             preparedFront = cleanData.cleanedImageDataUrl;
           }
         } catch {
-          // Keep original front image on transient cleanup failure
+          // Keep original front photo if cleanup fails
         }
       }
 
-      const captures: CapturedMedia[] = VIEW_SLOTS.filter((s) => Boolean(slots[s.key])).map(
-        (s, idx) => ({
-          id: `view-${s.key}-${idx}`,
-          dataUrl: (s.key === "front" ? preparedFront : slots[s.key]) as string,
-          source: "photo",
-          angleHint: s.label,
-          createdAt: idx,
-        })
+      const preparedImages = [preparedFront, ...allImages.slice(1)];
+      const engineName =
+        ENGINE_OPTIONS.find((e) => e.id === engineToUse)?.name || "Motor 3D";
+
+      setBuildProgress(40);
+      setBuildStage(
+        engineToUse === "local_gemini"
+          ? "Generando silueta 3D en Gemini Estudio..."
+          : `Creando modelo 3D en ${engineName} (15–40 s)...`
       );
+
+      const res = await fetch("/api/model/free-3d", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          engine: engineToUse,
+          images: preparedImages,
+          views: { ...viewsPayload, front: preparedFront },
+          name: projectName.trim() || "Mi Escaneo 3D",
+          category,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || `Error al generar con ${engineName}`);
+      }
 
       let glbBlob: Blob | null = null;
       let isPro3D = false;
-      let aiSummary = "Modelo 3D listo para ajustar e imprimir en tu Bambu Lab.";
-      let aiMarketingCopy: ModelProject["aiMarketingCopy"] | undefined;
-      let recommendedParams: Partial<ModelProject["editorParams"]> = {};
 
-      if (engineToUse === "hunyuan_hf") {
-        setBuildProgress(35);
-        setBuildStage("Conectando con Hunyuan3D-2 (360° gratis)...");
-
-        const hRes = await fetch("/api/model/hunyuan", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            imageDataUrl: preparedFront,
-            name: projectName.trim() || "Mi Escaneo 3D",
-            category,
-          }),
-        });
-        const hData = await hRes.json();
-        if (!hRes.ok || !hData.modelUrl) {
-          throw new Error(hData.error || "Hunyuan3D-2 no pudo responder ahora.");
-        }
-
-        setBuildProgress(90);
-        setBuildStage("Descargando malla 3D real...");
-        const glbRes = await fetch(
-          `/api/model/proxy-glb?url=${encodeURIComponent(hData.modelUrl)}`
-        );
-        if (!glbRes.ok) {
-          throw new Error("No se pudo descargar el archivo .glb de Hunyuan3D-2.");
-        }
-        glbBlob = await glbRes.blob();
+      if (data.modelUrl) {
+        setBuildProgress(85);
+        setBuildStage("Descargando modelo 3D real...");
+        glbBlob = await downloadGlbWithFallback(data.modelUrl);
         isPro3D = true;
-        aiSummary = hData.aiSummary || aiSummary;
-        aiMarketingCopy = hData.aiMarketingCopy;
-        recommendedParams = hData.recommendedParams || {};
-      } else {
-        setBuildProgress(24);
-        setBuildStage("Enviando tomas al motor seleccionado...");
-
-        const startRes = await fetch("/api/model/start-3d", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            name: projectName.trim() || "Mi Escaneo 3D",
-            category,
-            requestedProvider: engineToUse,
-            views: {
-              front: preparedFront,
-              ...(slots.left ? { left: slots.left } : {}),
-              ...(slots.right ? { right: slots.right } : {}),
-              ...(slots.back ? { back: slots.back } : {}),
-            },
-          }),
-        });
-
-        const startData = await startRes.json();
-        if (!startRes.ok) {
-          throw new Error(startData.error || "Error iniciando reconstrucción 3D");
-        }
-
-        aiSummary = startData.aiSummary || aiSummary;
-        aiMarketingCopy = startData.aiMarketingCopy;
-        recommendedParams = startData.recommendedParams || {};
-
-        if (
-          (startData.provider === "tripo3d" ||
-            startData.provider === "meshy" ||
-            startData.provider === "fal_trellis") &&
-          startData.taskId
-        ) {
-          const providerLabel =
-            ENGINE_OPTIONS.find((e) => e.id === startData.provider)?.name ||
-            startData.provider;
-          setBuildProgress(35);
-          setBuildStage(`Esculpiendo volumen 360° en ${providerLabel}...`);
-
-          let finishedUrl = "";
-          for (let attempt = 0; attempt < 70; attempt++) {
-            await new Promise((r) => setTimeout(r, 2500));
-            const statusRes = await fetch(
-              `/api/model/task-status?provider=${encodeURIComponent(
-                startData.provider
-              )}&taskId=${encodeURIComponent(startData.taskId)}&mode=${encodeURIComponent(
-                startData.mode || "multiview"
-              )}`
-            );
-            const statusData = await statusRes.json();
-
-            if (statusData.status === "failed") {
-              throw new Error(
-                statusData.error || `${providerLabel} no pudo completar el modelo`
-              );
-            }
-
-            if (typeof statusData.progress === "number") {
-              setBuildProgress(Math.max(35, Math.min(92, statusData.progress)));
-            }
-
-            if (statusData.status === "succeeded" && statusData.modelUrl) {
-              finishedUrl = statusData.modelUrl;
-              break;
-            }
-          }
-
-          if (!finishedUrl) {
-            throw new Error("La reconstrucción tardó demasiado. Prueba otro motor abajo.");
-          }
-
-          setBuildProgress(95);
-          setBuildStage("Descargando malla 3D real...");
-          const glbRes = await fetch(
-            `/api/model/proxy-glb?url=${encodeURIComponent(finishedUrl)}`
-          );
-          if (!glbRes.ok) {
-            throw new Error("No se pudo descargar el archivo 3D generado.");
-          }
-          glbBlob = await glbRes.blob();
-          isPro3D = true;
-        } else {
-          setBuildProgress(85);
-          setBuildStage("Construyendo silueta aislada con Gemini Estudio...");
-        }
       }
 
-      const project = await createAndSaveProject({
+      const captures: CapturedMedia[] = preparedImages.map((dataUrl, idx) => ({
+        id: `cap-${idx}`,
+        dataUrl,
+        source: "photo",
+        angleHint: `Vista ${idx + 1}`,
+        createdAt: idx,
+      }));
+
+      const project: ModelProject = await createAndSaveProject({
         name: projectName.trim() || `Escaneo ${CATEGORY_LABELS[category].label}`,
         category,
         heroImageDataUrl: preparedFront,
@@ -573,11 +540,13 @@ export function ScanStudio() {
         glbBlob,
         isPro3D,
         providerUsed: engineToUse,
-        aiSummary,
-        aiMarketingCopy: aiMarketingCopy || {
+        aiSummary:
+          data.aiSummary ||
+          "Modelo 3D listo para ajustar e imprimir en tu Bambu Lab.",
+        aiMarketingCopy: data.aiMarketingCopy || {
           headline: projectName.trim() || "Modelo 3D Estudio",
           tagline: "Pieza generada con ModelPop 3D lista para Bambu Lab",
-          description: aiSummary,
+          description: data.aiSummary || "Modelo listo para laminar e imprimir.",
           printTips: [
             "Altura de capa sugerida: 0,16 mm para buen detalle.",
             "Usa 12% de relleno gyroid.",
@@ -586,12 +555,14 @@ export function ScanStudio() {
         },
         editorParams: {
           ...DEFAULT_EDITOR_PARAMS,
-          ...recommendedParams,
+          ...(data.recommendedParams || {}),
           meshStyle: "isolated",
           plinthShape: "none",
         },
       });
+
       setBuildProgress(100);
+      setBuilding(false);
       router.push(`/editor/${project.id}`);
     } catch (err) {
       setFailedEngine(engineToUse);
@@ -599,16 +570,23 @@ export function ScanStudio() {
         err instanceof Error ? err.message : "No se pudo crear el modelo 3D."
       );
       setBuilding(false);
+    } finally {
+      setBuilding(false);
     }
   }
 
-  const filledCount = VIEW_SLOTS.filter((s) => Boolean(slots[s.key])).length;
-  const activeEngineMeta = ENGINE_OPTIONS.find((e) => e.id === selectedEngine);
+  const { front, allImages } = getActiveImages();
+  const filledFourCount = VIEW_SLOTS.filter((s) => Boolean(slots[s.key])).length;
+  const currentPhotoCount =
+    engineMeta.captureLayout === "four_views"
+      ? filledFourCount
+      : engineMeta.captureLayout === "single"
+      ? front
+        ? 1
+        : 0
+      : allImages.length;
 
-  // Alternative ready engines to show on failure (1-tap recovery)
-  const recoveryEngines = ENGINE_OPTIONS.filter(
-    (opt) => opt.id !== failedEngine && enginesMap[opt.id]?.available
-  );
+  const recoveryEngines = ENGINE_OPTIONS.filter((opt) => opt.id !== failedEngine);
 
   return (
     <div className="flex flex-1 flex-col px-4 pb-10 pt-4">
@@ -623,7 +601,7 @@ export function ScanStudio() {
           Volver
         </Link>
         <span className="rounded-full border-2 border-[#18181B] bg-[#FDFBF7] px-2.5 py-1 font-[family-name:var(--font-jetbrains-mono)] text-[10px] font-bold">
-          {activeEngineMeta?.name.toUpperCase()}
+          100% GRATIS · {engineMeta.name.toUpperCase()}
         </span>
       </header>
 
@@ -675,77 +653,221 @@ export function ScanStudio() {
             type="text"
             value={projectName}
             onChange={(e) => setProjectName(e.target.value)}
-            placeholder="Ej: Mi mano, Busto, Figura..."
+            placeholder="Ej: Mi taza, Figura, Mano..."
             className="mt-1 w-full rounded-xl border-2 border-[#18181B] bg-white px-3 py-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#FF551A]"
           />
         </div>
       </section>
 
-      {/* Step 2: 4-View Guided Slots + Camera */}
-      <section className="tactile-card mt-4 overflow-hidden rounded-2xl p-4">
+      {/* Step 2: Free Engine Selector (adapts Step 3 photo requirements!) */}
+      <section className="tactile-card mt-4 rounded-2xl p-4">
         <div className="flex items-center justify-between">
           <span className="font-[family-name:var(--font-space-grotesk)] text-xs font-bold uppercase tracking-wider text-zinc-600">
-            2. Las 4 vistas ({filledCount}/4)
+            2. Elige motor 3D gratuito
           </span>
-          <span className="text-[11px] font-semibold text-zinc-600">
-            Frontal obligatoria
+          <span className="text-[10px] font-bold text-[#00AE42]">
+            {hfTokenConfigured ? "Prioridad HF" : "Sin registros"}
           </span>
         </div>
 
-        {/* 4 View Slots */}
-        <div className="mt-2.5 grid grid-cols-4 gap-2">
-          {VIEW_SLOTS.map((slot) => {
-            const img = slots[slot.key];
-            const isActive = activeSlot === slot.key;
+        <div className="mt-2.5 flex flex-col gap-2">
+          {ENGINE_OPTIONS.map((opt) => {
+            const isSelected = selectedEngine === opt.id;
             return (
-              <div key={slot.key} className="flex flex-col gap-1">
-                <button
-                  type="button"
-                  onClick={() => setActiveSlot(slot.key)}
-                  className={`relative aspect-square w-full overflow-hidden rounded-xl border-2 transition-all ${
-                    isActive
-                      ? "border-[#FF551A] ring-2 ring-[#FF551A]/40"
-                      : img
-                      ? "border-[#00AE42]"
-                      : "border-[#18181B] border-dashed"
-                  } bg-[#F3F0E8] flex items-center justify-center`}
-                >
-                  {img ? (
-                    <img
-                      src={img}
-                      alt={slot.label}
-                      className="h-full w-full object-cover"
-                    />
-                  ) : (
-                    <Camera className="h-5 w-5 text-zinc-400" />
-                  )}
-                  {img && (
-                    <span
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setSlots((prev) => ({ ...prev, [slot.key]: null }));
-                        setActiveSlot(slot.key);
-                      }}
-                      className="absolute right-1 top-1 rounded bg-[#18181B]/80 p-1 text-white"
-                      title="Borrar esta vista"
-                    >
-                      <Trash2 className="h-2.5 w-2.5" />
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setSelectedEngine(opt.id)}
+                className={`flex items-center justify-between gap-2 rounded-xl border-2 px-3 py-2.5 text-left transition-all ${
+                  isSelected
+                    ? "border-[#FF551A] bg-[#F3F0E8] shadow-[0_2px_0_#18181B]"
+                    : "border-[#18181B] bg-white"
+                }`}
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-[family-name:var(--font-space-grotesk)] text-xs font-bold">
+                      {opt.name}
                     </span>
-                  )}
-                </button>
+                    <span
+                      className={`rounded-full border border-[#18181B] px-1.5 py-0.5 text-[9px] font-bold ${
+                        opt.id === "local_gemini"
+                          ? "bg-[#FDFBF7] text-[#18181B]"
+                          : "bg-[#00AE42] text-white"
+                      }`}
+                    >
+                      {opt.badge}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-[11px] leading-tight text-zinc-600">
+                    {opt.description}
+                  </p>
+                </div>
+
                 <span
-                  className={`text-center text-[10px] font-bold leading-tight ${
-                    isActive ? "text-[#FF551A]" : "text-zinc-700"
+                  className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 border-[#18181B] ${
+                    isSelected ? "bg-[#FF551A] text-white" : "bg-white"
                   }`}
                 >
-                  {slot.label}
+                  {isSelected && <Check className="h-3 w-3" />}
                 </span>
-              </div>
+              </button>
             );
           })}
         </div>
 
-        {/* Mode selector */}
+        {/* Gemini Pre-Clean Toggle */}
+        <button
+          type="button"
+          onClick={() => setCleanWithGemini((v) => !v)}
+          className="mt-3 flex w-full items-center justify-between gap-2 rounded-xl border-2 border-[#18181B] bg-[#F3F0E8] px-3 py-2.5 text-left"
+        >
+          <div className="flex items-center gap-2">
+            <Sparkles className="h-4 w-4 shrink-0 text-[#FF551A]" />
+            <div>
+              <p className="text-xs font-bold leading-tight">
+                Limpiar fondo y luz con Gemini
+              </p>
+              <p className="text-[10px] text-zinc-600">
+                Aísla la pieza antes de enviarla al motor 3D
+              </p>
+            </div>
+          </div>
+          <span
+            className={`shrink-0 rounded-full border-2 border-[#18181B] px-2.5 py-0.5 text-[10px] font-bold ${
+              cleanWithGemini && geminiAvailable
+                ? "bg-[#00AE42] text-white"
+                : "bg-white text-zinc-600"
+            }`}
+          >
+            {cleanWithGemini && geminiAvailable ? "Activado" : "Apagado"}
+          </span>
+        </button>
+      </section>
+
+      {/* Step 3: Adaptive Photo Capture */}
+      <section className="tactile-card mt-4 overflow-hidden rounded-2xl p-4">
+        <div className="flex items-center justify-between">
+          <span className="font-[family-name:var(--font-space-grotesk)] text-xs font-bold uppercase tracking-wider text-zinc-600">
+            3.{" "}
+            {engineMeta.captureLayout === "single"
+              ? "Foto de tu pieza (1 foto)"
+              : engineMeta.captureLayout === "four_views"
+              ? `Las 4 vistas (${filledFourCount}/4)`
+              : `Tus fotos (${allImages.length}/6)`}
+          </span>
+          <span className="text-[11px] font-semibold text-zinc-600">
+            {engineMeta.captureLayout === "single"
+              ? "Solo 1 toma nítida"
+              : "Fondo liso = mejor 3D"}
+          </span>
+        </div>
+
+        {/* Adaptive Preview Area */}
+        {engineMeta.captureLayout === "single" && front && (
+          <div className="relative mt-2.5 aspect-[16/10] w-full overflow-hidden rounded-xl border-2 border-[#00AE42] bg-[#F3F0E8]">
+            <img
+              src={front}
+              alt="Foto seleccionada"
+              className="h-full w-full object-contain"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                setPhotoGallery([]);
+                setSlots((prev) => ({ ...prev, front: null }));
+              }}
+              className="absolute right-2 top-2 rounded-lg border border-[#18181B] bg-white px-2 py-1 text-[10px] font-bold text-red-600"
+            >
+              Cambiar foto
+            </button>
+          </div>
+        )}
+
+        {engineMeta.captureLayout === "four_views" && (
+          <div className="mt-2.5 grid grid-cols-4 gap-2">
+            {VIEW_SLOTS.map((slot) => {
+              const img = slots[slot.key];
+              const isActive = activeSlot === slot.key;
+              return (
+                <div key={slot.key} className="flex flex-col gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setActiveSlot(slot.key)}
+                    className={`relative aspect-square w-full overflow-hidden rounded-xl border-2 transition-all ${
+                      isActive
+                        ? "border-[#FF551A] ring-2 ring-[#FF551A]/40"
+                        : img
+                        ? "border-[#00AE42]"
+                        : "border-[#18181B] border-dashed"
+                    } bg-[#F3F0E8] flex items-center justify-center`}
+                  >
+                    {img ? (
+                      <img
+                        src={img}
+                        alt={slot.label}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <Camera className="h-5 w-5 text-zinc-400" />
+                    )}
+                    {img && (
+                      <span
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSlots((prev) => ({ ...prev, [slot.key]: null }));
+                          setActiveSlot(slot.key);
+                        }}
+                        className="absolute right-1 top-1 rounded bg-[#18181B]/80 p-1 text-white"
+                        title="Borrar esta vista"
+                      >
+                        <Trash2 className="h-2.5 w-2.5" />
+                      </span>
+                    )}
+                  </button>
+                  <span
+                    className={`text-center text-[10px] font-bold leading-tight ${
+                      isActive ? "text-[#FF551A]" : "text-zinc-700"
+                    }`}
+                  >
+                    {slot.label}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {engineMeta.captureLayout === "multi_six" && allImages.length > 0 && (
+          <div className="mt-2.5 grid grid-cols-3 gap-2">
+            {allImages.map((img, idx) => (
+              <div
+                key={idx}
+                className="relative aspect-square overflow-hidden rounded-xl border-2 border-[#00AE42] bg-[#F3F0E8]"
+              >
+                <img
+                  src={img}
+                  alt={`Foto ${idx + 1}`}
+                  className="h-full w-full object-cover"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const updated = allImages.filter((_, i) => i !== idx);
+                    setPhotoGallery(updated);
+                    setSlots((prev) => ({ ...prev, front: updated[0] || null }));
+                  }}
+                  className="absolute right-1 top-1 rounded bg-[#18181B]/80 p-1 text-white"
+                  title="Borrar foto"
+                >
+                  <Trash2 className="h-3 w-3" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Capture Mode Tabs */}
         <div className="mt-3 grid grid-cols-3 gap-1 rounded-xl border-2 border-[#18181B] bg-[#F3F0E8] p-1 text-[11px] font-bold">
           <button
             type="button"
@@ -795,9 +917,7 @@ export function ScanStudio() {
               <span className="font-[family-name:var(--font-space-grotesk)] text-6xl font-bold text-[#FF551A]">
                 {countdown}
               </span>
-              <span className="mt-1 text-xs font-bold">
-                Prepárate para girar despacio...
-              </span>
+              <span className="mt-1 text-xs font-bold">Prepárate...</span>
             </div>
           )}
 
@@ -806,7 +926,9 @@ export function ScanStudio() {
               <Camera className="h-9 w-9 text-[#FF551A]" />
               <p className="max-w-[260px] text-xs text-zinc-200">
                 {cameraError ||
-                  "Haz de 1 a 4 fotos limpias o sube un vídeo de la galería."}
+                  (engineMeta.captureLayout === "single"
+                    ? "Haz 1 foto limpia o súbela de tu galería."
+                    : "Haz las fotos o sube un vídeo girando alrededor.")}
               </p>
               <button
                 type="button"
@@ -837,7 +959,7 @@ export function ScanStudio() {
           {isRecording && (
             <div className="absolute left-2.5 top-2.5 z-10 flex items-center gap-1.5 rounded-full border border-white bg-red-600 px-2.5 py-1 text-[11px] font-bold text-white">
               <span className="h-2 w-2 animate-ping rounded-full bg-white" />
-              Capturando 4 vistas...
+              Capturando...
             </div>
           )}
         </div>
@@ -852,12 +974,14 @@ export function ScanStudio() {
                 className="tactile-btn flex w-full items-center justify-center gap-2 rounded-xl bg-[#FF551A] py-3.5 text-sm font-bold text-white"
               >
                 <Camera className="h-4 w-4" />
-                Capturar {VIEW_SLOTS.find((s) => s.key === activeSlot)?.label}
+                {engineMeta.captureLayout === "four_views"
+                  ? `Capturar ${VIEW_SLOTS.find((s) => s.key === activeSlot)?.label}`
+                  : "Hacer foto"}
               </button>
             ) : captureMode === "handsfree" ? (
               <button
                 type="button"
-                onClick={handleHandsFreeAutoFill}
+                onClick={() => runTimedCapture(true)}
                 className={`tactile-btn flex w-full items-center justify-center gap-2 rounded-xl py-3.5 text-sm font-bold text-white ${
                   isRecording || countdown !== null ? "bg-red-600" : "bg-[#FF551A]"
                 }`}
@@ -870,20 +994,20 @@ export function ScanStudio() {
                 ) : (
                   <>
                     <Timer className="h-4 w-4" />
-                    Rellenar 4 vistas en 3s (Manos libres)
+                    Empezar en 3s (Manos libres)
                   </>
                 )}
               </button>
             ) : (
               <button
                 type="button"
-                onClick={handleVideoToggle}
+                onClick={() => runTimedCapture(false)}
                 className={`tactile-btn flex w-full items-center justify-center gap-2 rounded-xl py-3.5 text-sm font-bold text-white ${
                   isRecording ? "bg-red-600" : "bg-[#FF551A]"
                 }`}
               >
                 {isRecording ? <Square className="h-4 w-4" /> : <Film className="h-4 w-4" />}
-                {isRecording ? "Parar vídeo" : "Grabar giro y rellenar vistas"}
+                {isRecording ? "Parar vídeo" : "Grabar vídeo automático"}
               </button>
             )
           ) : (
@@ -900,109 +1024,20 @@ export function ScanStudio() {
           <label className="tactile-btn-sm flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#F3F0E8] py-3 text-xs font-bold">
             <ImagePlus className="h-4 w-4 text-[#18181B]" />
             {uploadingFiles
-              ? "Extrayendo vistas..."
-              : "Subir fotos o vídeo de la galería"}
+              ? "Extrayendo fotos..."
+              : engineMeta.captureLayout === "single"
+              ? "Subir foto o vídeo de la galería"
+              : "Subir fotos o vídeos de la galería"}
             <input
               type="file"
               accept="image/*,video/*"
-              multiple
+              multiple={engineMeta.maxPhotos > 1}
               disabled={uploadingFiles}
               onChange={handleFileUpload}
               className="hidden"
             />
           </label>
         </div>
-      </section>
-
-      {/* Step 3: Multi-Engine Selector + Gemini Background Cleaning */}
-      <section className="tactile-card mt-4 rounded-2xl p-4">
-        <div className="flex items-center justify-between">
-          <span className="font-[family-name:var(--font-space-grotesk)] text-xs font-bold uppercase tracking-wider text-zinc-600">
-            3. Motor de creación 3D
-          </span>
-          <span className="text-[10px] font-bold text-[#00AE42]">
-            Elige el que quieras
-          </span>
-        </div>
-
-        <div className="mt-2.5 flex flex-col gap-2">
-          {ENGINE_OPTIONS.map((opt) => {
-            const avail = enginesMap[opt.id];
-            const isSelected = selectedEngine === opt.id;
-            const isReady = avail?.available;
-
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => setSelectedEngine(opt.id)}
-                className={`flex items-center justify-between gap-2 rounded-xl border-2 px-3 py-2.5 text-left transition-all ${
-                  isSelected
-                    ? "border-[#FF551A] bg-[#F3F0E8] shadow-[0_2px_0_#18181B]"
-                    : "border-[#18181B] bg-white"
-                }`}
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-[family-name:var(--font-space-grotesk)] text-xs font-bold">
-                      {opt.name}
-                    </span>
-                    <span
-                      className={`rounded-full border border-[#18181B] px-1.5 py-0.5 text-[9px] font-bold ${
-                        opt.id === "hunyuan_hf"
-                          ? "bg-[#00AE42] text-white"
-                          : isReady
-                          ? "bg-[#FDFBF7] text-[#18181B]"
-                          : "bg-zinc-200 text-zinc-600"
-                      }`}
-                    >
-                      {isReady ? opt.badge : "Falta clave"}
-                    </span>
-                  </div>
-                  <p className="mt-0.5 text-[11px] leading-tight text-zinc-600">
-                    {opt.description}
-                  </p>
-                </div>
-
-                <span
-                  className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 border-[#18181B] ${
-                    isSelected ? "bg-[#FF551A] text-white" : "bg-white"
-                  }`}
-                >
-                  {isSelected && <Check className="h-3 w-3" />}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Gemini Pre-Clean Toggle */}
-        <button
-          type="button"
-          onClick={() => setCleanWithGemini((v) => !v)}
-          className="mt-3 flex w-full items-center justify-between gap-2 rounded-xl border-2 border-[#18181B] bg-[#F3F0E8] px-3 py-2.5 text-left"
-        >
-          <div className="flex items-center gap-2">
-            <Sparkles className="h-4 w-4 shrink-0 text-[#FF551A]" />
-            <div>
-              <p className="text-xs font-bold leading-tight">
-                Limpiar fondo y luz con Gemini
-              </p>
-              <p className="text-[10px] text-zinc-600">
-                Aísla la pieza antes de crear el 3D para evitar fallos
-              </p>
-            </div>
-          </div>
-          <span
-            className={`shrink-0 rounded-full border-2 border-[#18181B] px-2.5 py-0.5 text-[10px] font-bold ${
-              cleanWithGemini && geminiAvailable
-                ? "bg-[#00AE42] text-white"
-                : "bg-white text-zinc-600"
-            }`}
-          >
-            {cleanWithGemini && geminiAvailable ? "Activado" : "Apagado"}
-          </span>
-        </button>
       </section>
 
       {/* Progress / Error + 1-Tap Recovery / Build Button */}
@@ -1031,7 +1066,7 @@ export function ScanStudio() {
               <span>{statusError}</span>
             </div>
 
-            {recoveryEngines.length > 0 && slots.front && (
+            {recoveryEngines.length > 0 && front && (
               <div className="mt-3 flex flex-wrap gap-1.5">
                 {recoveryEngines.map((alt) => (
                   <button
@@ -1051,15 +1086,17 @@ export function ScanStudio() {
         <button
           type="button"
           onClick={() => handleBuildModel()}
-          disabled={!slots.front || building || uploadingFiles}
+          disabled={!front || building || uploadingFiles}
           className="tactile-btn flex w-full items-center justify-center gap-2 rounded-xl bg-[#00AE42] py-4 font-[family-name:var(--font-space-grotesk)] text-base font-bold text-white disabled:cursor-not-allowed disabled:opacity-50"
         >
           <Box className="h-5 w-5" />
           {building
             ? "Creando modelo 3D..."
-            : !slots.front
-            ? "Añade al menos la vista Frontal"
-            : `Crear 3D con ${activeEngineMeta?.name || "Motor"}`}
+            : !front
+            ? "Haz o sube al menos 1 foto"
+            : `Crear 3D con ${engineMeta.name} (${currentPhotoCount} ${
+                currentPhotoCount === 1 ? "foto" : "fotos"
+              })`}
         </button>
       </section>
     </div>

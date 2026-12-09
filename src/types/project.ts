@@ -3,53 +3,69 @@ export type ScanCategory = "face" | "body" | "body_part" | "object";
 export type ViewSlotKey = "front" | "left" | "right" | "back";
 
 export type Pro3DProvider =
-  | "hunyuan_hf"
-  | "tripo3d"
-  | "meshy"
-  | "fal_trellis"
+  | "hi3dgen"
+  | "hunyuan_mv"
+  | "trellis2"
+  | "trellis_mv"
   | "local_gemini";
+
+export type CaptureLayout = "single" | "four_views" | "multi_six";
 
 export interface EngineOptionMeta {
   id: Pro3DProvider;
   name: string;
   badge: string;
   description: string;
-  requiresKeyEnv?: string;
+  captureLayout: CaptureLayout;
+  minPhotos: number;
+  maxPhotos: number;
 }
 
 export const ENGINE_OPTIONS: EngineOptionMeta[] = [
   {
-    id: "hunyuan_hf",
-    name: "Hunyuan3D-2",
-    badge: "360° Gratis",
-    description: "Reconstrucción 360° real sin coste vía Hugging Face",
+    id: "hi3dgen",
+    name: "Hi3DGen",
+    badge: "Gratis · 1 foto",
+    description: "Geometría ultra detallada ideal para imprimir en 3D (~17 s)",
+    captureLayout: "single",
+    minPhotos: 1,
+    maxPhotos: 1,
+  },
+  {
+    id: "hunyuan_mv",
+    name: "Hunyuan3D-2 Multivista",
+    badge: "Gratis · 1–4 fotos",
+    description: "Usa Frente, Izquierda, Derecha y Trasera para 360° real (~25 s)",
+    captureLayout: "four_views",
+    minPhotos: 1,
+    maxPhotos: 4,
+  },
+  {
+    id: "trellis2",
+    name: "TRELLIS.2 (Microsoft)",
+    badge: "Gratis · 1 foto",
+    description: "Último modelo 3D de Microsoft en alta calidad",
+    captureLayout: "single",
+    minPhotos: 1,
+    maxPhotos: 1,
+  },
+  {
+    id: "trellis_mv",
+    name: "TRELLIS Multivista",
+    badge: "Gratis · 2–6 fotos",
+    description: "Sube o haz hasta 6 fotos alrededor de tu pieza",
+    captureLayout: "multi_six",
+    minPhotos: 1,
+    maxPhotos: 6,
   },
   {
     id: "local_gemini",
     name: "Gemini Estudio",
-    badge: "Siempre listo",
-    description: "Silueta limpia con IA local sin colas ni saldo externo",
-  },
-  {
-    id: "tripo3d",
-    name: "Tripo3D Pro",
-    badge: "Multivista",
-    description: "Hasta 4 ángulos simultáneos en 360° (requiere saldo API)",
-    requiresKeyEnv: "TRIPO_API_KEY",
-  },
-  {
-    id: "meshy",
-    name: "Meshy Pro",
-    badge: "Multivista",
-    description: "Figuras y rostros 360° con hasta 4 vistas",
-    requiresKeyEnv: "MESHY_API_KEY",
-  },
-  {
-    id: "fal_trellis",
-    name: "fal.ai Trellis",
-    badge: "Pago por uso",
-    description: "Modelo TRELLIS 360° rápido (~0,03 € por pieza)",
-    requiresKeyEnv: "FAL_KEY",
+    badge: "Gratis · Instantáneo",
+    description: "Sin colas GPU: silueta limpia con IA local al instante",
+    captureLayout: "single",
+    minPhotos: 1,
+    maxPhotos: 1,
   },
 ];
 
