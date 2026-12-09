@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "app.vercel.modelpop3d.twa",
+      "sha256_cert_fingerprints": [
+        "BA:DF:6D:17:1C:CD:45:B1:F9:05:A8:86:7E:A6:BB:71:90:27:12:62:5C:43:DF:D3:BA:50:76:0A:56:CA:9C:F6"
+      ]
+    }
+  }
+]
