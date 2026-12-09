@@ -280,6 +280,14 @@ export function HomeGallery() {
           </div>
         )}
       </section>
+
+      <footer className="mt-8 flex items-center justify-center gap-3 text-[11px] font-medium text-zinc-500">
+        <span>ModelPop 3D</span>
+        <span>·</span>
+        <Link href="/privacidad" className="underline hover:text-[#18181B]">
+          Política de Privacidad
+        </Link>
+      </footer>
     </div>
   );
 }

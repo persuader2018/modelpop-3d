@@ -10,19 +10,15 @@ import {
   Camera,
   Check,
   Film,
-  Hand,
   ImagePlus,
   RefreshCw,
   Sparkles,
   Square,
   Timer,
   Trash2,
-  User,
-  Users,
 } from "lucide-react";
 import { createAndSaveProject } from "@/lib/storage";
 import {
-  CATEGORY_LABELS,
   DEFAULT_EDITOR_PARAMS,
   ENGINE_OPTIONS,
   type CapturedMedia,
@@ -32,12 +28,7 @@ import {
   type ViewSlotKey,
 } from "@/types/project";
 
-const CATEGORY_ICONS: Record<ScanCategory, typeof User> = {
-  face: User,
-  body: Users,
-  body_part: Hand,
-  object: Box,
-};
+const DEFAULT_CATEGORY: ScanCategory = "object";
 
 const VIEW_SLOTS: Array<{ key: ViewSlotKey; label: string }> = [
   { key: "front", label: "1. Frontal*" },
@@ -131,8 +122,8 @@ export function ScanStudio() {
   const streamRef = useRef<MediaStream | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  const [category, setCategory] = useState<ScanCategory>("object");
-  const [projectName, setProjectName] = useState("Escaneo Objeto");
+  const category: ScanCategory = DEFAULT_CATEGORY;
+  const [projectName, setProjectName] = useState("Mi modelo 3D");
   const [selectedEngine, setSelectedEngine] = useState<Pro3DProvider>("hi3dgen");
   const [cleanWithGemini, setCleanWithGemini] = useState(true);
   const [geminiAvailable, setGeminiAvailable] = useState(true);
@@ -533,7 +524,7 @@ export function ScanStudio() {
       }));
 
       const project: ModelProject = await createAndSaveProject({
-        name: projectName.trim() || `Escaneo ${CATEGORY_LABELS[category].label}`,
+        name: projectName.trim() || "Mi modelo 3D",
         category,
         heroImageDataUrl: preparedFront,
         captures,
@@ -605,58 +596,25 @@ export function ScanStudio() {
         </span>
       </header>
 
-      {/* Step 1: Category & Name */}
+      {/* Step 1: Simple Name */}
       <section className="tactile-card rounded-2xl p-4">
-        <label className="block font-[family-name:var(--font-space-grotesk)] text-xs font-bold uppercase tracking-wider text-zinc-600">
-          1. ¿Qué vas a escanear?
+        <label
+          htmlFor="project-name"
+          className="block font-[family-name:var(--font-space-grotesk)] text-xs font-bold uppercase tracking-wider text-zinc-600"
+        >
+          1. Nombre del modelo
         </label>
-        <div className="mt-2 grid grid-cols-2 gap-2">
-          {(Object.keys(CATEGORY_LABELS) as ScanCategory[]).map((key) => {
-            const Icon = CATEGORY_ICONS[key];
-            const selected = category === key;
-            return (
-              <button
-                key={key}
-                type="button"
-                onClick={() => {
-                  setCategory(key);
-                  const defaults: Record<ScanCategory, string> = {
-                    face: "Escaneo Rostro",
-                    body: "Escaneo Persona",
-                    body_part: "Escaneo Mano",
-                    object: "Escaneo Objeto",
-                  };
-                  setProjectName(defaults[key]);
-                }}
-                className={`flex items-center gap-1.5 rounded-xl border-2 border-[#18181B] px-2.5 py-2.5 text-left text-[11px] font-bold leading-tight transition-colors ${
-                  selected
-                    ? "bg-[#FF551A] text-white shadow-[0_2px_0_#18181B]"
-                    : "bg-[#F3F0E8] text-[#18181B]"
-                }`}
-              >
-                <Icon className="h-4 w-4 shrink-0" />
-                <span>{CATEGORY_LABELS[key].label}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="mt-3">
-          <label
-            htmlFor="project-name"
-            className="block text-xs font-semibold text-zinc-700"
-          >
-            Nombre del modelo
-          </label>
-          <input
-            id="project-name"
-            type="text"
-            value={projectName}
-            onChange={(e) => setProjectName(e.target.value)}
-            placeholder="Ej: Mi taza, Figura, Mano..."
-            className="mt-1 w-full rounded-xl border-2 border-[#18181B] bg-white px-3 py-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#FF551A]"
-          />
-        </div>
+        <p className="mt-1 text-[11px] text-zinc-600">
+          La IA reconocerá automáticamente si es un objeto, rostro o figura.
+        </p>
+        <input
+          id="project-name"
+          type="text"
+          value={projectName}
+          onChange={(e) => setProjectName(e.target.value)}
+          placeholder="Ej: Mi taza, Figura, Mano..."
+          className="mt-2 w-full rounded-xl border-2 border-[#18181B] bg-white px-3 py-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#FF551A]"
+        />
       </section>
 
       {/* Step 2: Free Engine Selector (adapts Step 3 photo requirements!) */}

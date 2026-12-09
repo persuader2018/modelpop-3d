@@ -1,4 +1,5 @@
 {
+  "id": "/",
   "name": "ModelPop 3D — Escáner e Impresión 3D",
   "short_name": "ModelPop 3D",
   "description": "Escanea personas, rostros u objetos con tu móvil, mejóralos con IA e imprímelos en tu Bambu Lab.",
@@ -12,10 +13,22 @@
   "categories": ["utilities", "photo", "productivity"],
   "icons": [
     {
-      "src": "/assets/app-icon-512.jpg",
+      "src": "/assets/app-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/app-icon-512.png",
       "sizes": "512x512",
-      "type": "image/jpeg",
-      "purpose": "any maskable"
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/app-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }

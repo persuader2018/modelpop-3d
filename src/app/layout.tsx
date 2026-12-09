@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { AppSplashIntro } from "@/components/AppSplashIntro";
 import { PwaRegistrar } from "@/components/PwaRegistrar";
 import "./globals.css";
 
@@ -13,8 +14,8 @@ export const metadata: Metadata = {
     title: "ModelPop 3D",
   },
   icons: {
-    icon: "/assets/app-icon-512.jpg",
-    apple: "/assets/app-icon-512.jpg",
+    icon: "/assets/app-icon-512.png",
+    apple: "/assets/app-icon-512.png",
   },
 };
 
@@ -22,6 +23,7 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   maximumScale: 1,
+  viewportFit: "cover",
   themeColor: "#FF551A",
 };
 
@@ -46,8 +48,9 @@ export default function RootLayout({
       </head>
       <body className="min-h-dvh studio-grid-animated text-[#18181B] selection:bg-[#FF551A] selection:text-white">
         <PwaRegistrar />
-        <div className="mx-auto min-h-dvh w-full max-w-md studio-surface-wash md:my-4 md:min-h-[calc(100dvh-2rem)] md:rounded-[28px] md:border-2 md:border-[#18181B] md:shadow-[0_10px_0_#18181B] overflow-x-hidden flex flex-col">
-          {children}
+        <AppSplashIntro />
+        <div className="mx-auto flex min-h-dvh w-full max-w-md flex-col overflow-x-hidden studio-surface-wash pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] md:my-4 md:min-h-[calc(100dvh-2rem)] md:rounded-[28px] md:border-2 md:border-[#18181B] md:pt-0 md:pb-0 md:shadow-[0_10px_0_#18181B]">
+          <div className="page-enter flex flex-1 flex-col">{children}</div>
         </div>
       </body>
     </html>
