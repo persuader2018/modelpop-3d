@@ -3,6 +3,7 @@ export type ScanCategory = "face" | "body" | "body_part" | "object";
 export type ViewSlotKey = "front" | "left" | "right" | "back";
 
 export type Pro3DProvider =
+  | "sf3d"
   | "hi3dgen"
   | "hunyuan_mv"
   | "trellis2"
@@ -23,10 +24,19 @@ export interface EngineOptionMeta {
 
 export const ENGINE_OPTIONS: EngineOptionMeta[] = [
   {
+    id: "sf3d",
+    name: "Stable Fast 3D (SF3D)",
+    badge: "Gratis · Máxima cuota (~2 s)",
+    description: "El más rápido y económico en cuota gratuita de Hugging Face (20× más piezas al día)",
+    captureLayout: "single",
+    minPhotos: 1,
+    maxPhotos: 1,
+  },
+  {
     id: "hi3dgen",
     name: "Hi3DGen",
     badge: "Gratis · 1 foto",
-    description: "Geometría ultra detallada ideal para imprimir en 3D (~17 s)",
+    description: "Geometría ultra detallada optimizada para gastar menos cuota (~15 s)",
     captureLayout: "single",
     minPhotos: 1,
     maxPhotos: 1,

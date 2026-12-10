@@ -11,6 +11,7 @@ import {
   Check,
   Film,
   ImagePlus,
+  KeyRound,
   RefreshCw,
   Sparkles,
   Square,
@@ -124,10 +125,12 @@ export function ScanStudio() {
 
   const category: ScanCategory = DEFAULT_CATEGORY;
   const [projectName, setProjectName] = useState("Mi modelo 3D");
-  const [selectedEngine, setSelectedEngine] = useState<Pro3DProvider>("hi3dgen");
+  const [selectedEngine, setSelectedEngine] = useState<Pro3DProvider>("sf3d");
   const [cleanWithGemini, setCleanWithGemini] = useState(true);
   const [geminiAvailable, setGeminiAvailable] = useState(true);
   const [hfTokenConfigured, setHfTokenConfigured] = useState(false);
+  const [showHfTokenBox, setShowHfTokenBox] = useState(false);
+  const [customHfToken, setCustomHfToken] = useState("");
 
   const [facingMode, setFacingMode] = useState<"environment" | "user">("environment");
   const [cameraActive, setCameraActive] = useState(false);
@@ -173,7 +176,17 @@ export function ScanStudio() {
       })
       .catch(() => undefined);
 
+    const tokenTimer = setTimeout(() => {
+      try {
+        const saved = localStorage.getItem("mp3d_custom_hf_token") || "";
+        if (saved) setCustomHfToken(saved);
+      } catch {
+        // Ignore storage error
+      }
+    }, 0);
+
     return () => {
+      clearTimeout(tokenTimer);
       window.removeEventListener("pageshow", onPageShow);
     };
   }, []);
@@ -488,9 +501,17 @@ export function ScanStudio() {
           : `Creando modelo 3D en ${engineName} (15–40 s)...`
       );
 
+      const requestHeaders: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+      const cleanCustomToken = customHfToken.trim();
+      if (cleanCustomToken.startsWith("hf_")) {
+        requestHeaders["x-hf-token"] = cleanCustomToken;
+      }
+
       const res = await fetch("/api/model/free-3d", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: requestHeaders,
         body: JSON.stringify({
           engine: engineToUse,
           images: preparedImages,
@@ -530,7 +551,7 @@ export function ScanStudio() {
         captures,
         glbBlob,
         isPro3D,
-        providerUsed: engineToUse,
+        providerUsed: (data.provider as Pro3DProvider) || engineToUse,
         aiSummary:
           data.aiSummary ||
           "Modelo 3D listo para ajustar e imprimir en tu Bambu Lab.",
@@ -701,6 +722,81 @@ export function ScanStudio() {
             {cleanWithGemini && geminiAvailable ? "Activado" : "Apagado"}
           </span>
         </button>
+
+        {/* Optional Custom Hugging Face Token (saved locally on user's device only) */}
+        <div className="mt-2.5 rounded-xl border border-[#18181B] bg-[#FDFBF7] px-3 py-2">
+          <button
+            type="button"
+            onClick={() => setShowHfTokenBox((v) => !v)}
+            className="flex w-full items-center justify-between gap-2 text-left text-[11px] font-bold text-zinc-700"
+          >
+            <span className="flex items-center gap-1.5">
+              <KeyRound className="h-3.5 w-3.5 text-[#FF551A]" />
+              {customHfToken.trim().startsWith("hf_")
+                ? "Tu token extra de Hugging Face está activo"
+                : "¿Tienes otro token gratuito de Hugging Face? (Opcional)"}
+            </span>
+            <span className="text-[10px] underline">
+              {showHfTokenBox ? "Ocultar" : "Añadir"}
+            </span>
+          </button>
+
+          {showHfTokenBox && (
+            <div className="mt-2 space-y-1.5">
+              <p className="text-[10px] leading-snug text-zinc-600">
+                Si se agota la cuota diaria de GPU gratuita, pega aquí tu token{" "}
+                <code>hf_...</code> de{" "}
+                <a
+                  href="https://huggingface.co/settings/tokens"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-semibold text-[#FF551A] underline"
+                >
+                  huggingface.co/settings/tokens
+                </a>{" "}
+                (se guarda solo en este dispositivo).
+              </p>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="password"
+                  value={customHfToken}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setCustomHfToken(val);
+                    try {
+                      if (val.trim()) {
+                        localStorage.setItem("mp3d_custom_hf_token", val.trim());
+                      } else {
+                        localStorage.removeItem("mp3d_custom_hf_token");
+                      }
+                    } catch {
+                      // Ignore storage error
+                    }
+                  }}
+                  placeholder="hf_..."
+                  aria-label="Token opcional de Hugging Face"
+                  className="w-full rounded-lg border border-[#18181B] bg-white px-2.5 py-1.5 font-[family-name:var(--font-jetbrains-mono)] text-xs focus:outline-none focus:ring-2 focus:ring-[#FF551A]"
+                />
+                {customHfToken && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCustomHfToken("");
+                      try {
+                        localStorage.removeItem("mp3d_custom_hf_token");
+                      } catch {
+                        // Ignore
+                      }
+                    }}
+                    className="rounded-lg border border-[#18181B] bg-[#F3F0E8] px-2.5 py-1.5 text-[10px] font-bold"
+                  >
+                    Borrar
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
       </section>
 
       {/* Step 3: Adaptive Photo Capture */}
