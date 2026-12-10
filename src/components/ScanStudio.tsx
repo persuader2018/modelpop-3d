@@ -125,10 +125,11 @@ export function ScanStudio() {
 
   const category: ScanCategory = DEFAULT_CATEGORY;
   const [projectName, setProjectName] = useState("Mi modelo 3D");
-  const [selectedEngine, setSelectedEngine] = useState<Pro3DProvider>("sf3d");
+  const [selectedEngine, setSelectedEngine] = useState<Pro3DProvider>("hi3dgen");
   const [cleanWithGemini, setCleanWithGemini] = useState(true);
   const [geminiAvailable, setGeminiAvailable] = useState(true);
   const [hfTokenConfigured, setHfTokenConfigured] = useState(false);
+  const [hfTokenValid, setHfTokenValid] = useState(false);
   const [showHfTokenBox, setShowHfTokenBox] = useState(false);
   const [customHfToken, setCustomHfToken] = useState("");
 
@@ -173,6 +174,7 @@ export function ScanStudio() {
       .then((d) => {
         if (typeof d?.geminiConfigured === "boolean") setGeminiAvailable(d.geminiConfigured);
         if (typeof d?.hfTokenConfigured === "boolean") setHfTokenConfigured(d.hfTokenConfigured);
+        if (typeof d?.hfTokenValid === "boolean") setHfTokenValid(d.hfTokenValid);
       })
       .catch(() => undefined);
 
@@ -523,7 +525,15 @@ export function ScanStudio() {
 
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.error || `Error al generar con ${engineName}`);
+        const msg = data.error || `Error al generar con ${engineName}`;
+        if (
+          msg.toLowerCase().includes("cuota") ||
+          msg.toLowerCase().includes("límite") ||
+          msg.toLowerCase().includes("token")
+        ) {
+          setShowHfTokenBox(true);
+        }
+        throw new Error(msg);
       }
 
       let glbBlob: Blob | null = null;
@@ -645,7 +655,11 @@ export function ScanStudio() {
             2. Elige motor 3D gratuito
           </span>
           <span className="text-[10px] font-bold text-[#00AE42]">
-            {hfTokenConfigured ? "Prioridad HF" : "Sin registros"}
+            {customHfToken.trim().startsWith("hf_") || hfTokenValid
+              ? "Token HF activo"
+              : hfTokenConfigured
+                ? "HF pendiente"
+                : "Sin registros"}
           </span>
         </div>
 

@@ -22,7 +22,6 @@ interface Free3DRequestBody {
 type RemoteEngine = Exclude<Pro3DProvider, "local_gemini">;
 
 const ENGINE_NAMES: Record<Pro3DProvider, string> = {
-  sf3d: "Stable Fast 3D (SF3D)",
   hi3dgen: "Hi3DGen",
   hunyuan_mv: "Hunyuan3D-2 Multivista",
   trellis2: "TRELLIS.2",
@@ -121,9 +120,9 @@ function friendlyGradioError(
 
   if (lower.includes("exceeded your zerogpu") || lower.includes("quota")) {
     if (hasToken) {
-      return `Tu cuenta gratuita de Hugging Face ha agotado por hoy su cuota diaria de GPU en ${engineName}. Puedes usar al instante Gemini Estudio abajo (sin límite diario), pegar otro token de Hugging Face en el campo opcional de la pantalla de escaneo o esperar a que se renueve la cuota diaria.`;
+      return `La cuenta gratuita de Hugging Face ha agotado su cuota diaria de GPU en ${engineName}. Pega otro token hf_... abajo en "¿Tienes otro token gratuito?" o usa Gemini Estudio al instante sin límite diario.`;
     }
-    return `${engineName} ha alcanzado el límite gratuito sin cuenta de Hugging Face en este momento. Puedes usar al instante Gemini Estudio abajo o añadir un HF_TOKEN gratuito.`;
+    return `${engineName} ha alcanzado el límite gratuito de Hugging Face. Pega tu token hf_... abajo o usa Gemini Estudio al instante.`;
   }
   if (lower.includes("no gpu was available") || lower.includes("queue")) {
     return `Las GPUs gratuitas de ${engineName} están saturadas ahora mismo. Prueba otro motor abajo (como Gemini Estudio) sin perder tus fotos.`;
@@ -142,18 +141,7 @@ async function runGradioEngine(
   let modelUrl = "";
   let summaryText = "";
 
-  if (targetEngine === "sf3d") {
-    const client = await Client.connect("stabilityai/stable-fast-3d", connectOpts);
-    const res = (await client.predict("/run_button", {
-      input_image: handle_file(frontBlob),
-      foreground_ratio: 0.85,
-      remesh_option: "None",
-      vertex_count: -1,
-      texture_size: 1024,
-    })) as { data: unknown[] };
-    modelUrl = findGlbUrl(res.data[1]) || findGlbUrl(res.data);
-    summaryText = "Modelo 3D rápido generado gratis con Stable Fast 3D (SF3D).";
-  } else if (targetEngine === "hi3dgen") {
+  if (targetEngine === "hi3dgen") {
     const client = await Client.connect("Stable-X/Hi3DGen", connectOpts);
     const pre = (await client.predict("/preprocess_image", {
       image: handle_file(frontBlob),
@@ -271,7 +259,6 @@ async function runGradioEngine(
 
 /**
  * Unified free-only 3D reconstruction endpoint supporting:
- * - sf3d (stabilityai/stable-fast-3d, 1 photo, ultra-low ZeroGPU quota)
  * - hi3dgen (Stable-X/Hi3DGen, 1 photo, optimized steps)
  * - hunyuan_mv (tencent/Hunyuan3D-2mv, 1-4 views)
  * - trellis2 (microsoft/TRELLIS.2, 1 photo)
@@ -279,12 +266,12 @@ async function runGradioEngine(
  * - local_gemini (instant Gemini + local isolated mesh, unlimited)
  */
 export async function POST(request: Request) {
-  let engine: Pro3DProvider = "sf3d";
+  let engine: Pro3DProvider = "hi3dgen";
   let hasAnyToken = false;
 
   try {
     const body = (await request.json()) as Free3DRequestBody;
-    engine = body.engine || "sf3d";
+    engine = body.engine || "hi3dgen";
     const category: ScanCategory =
       body.category && body.category in CATEGORY_LABELS ? body.category : "object";
     const name = (body.name || "Mi Escaneo 3D").slice(0, 80);
@@ -337,10 +324,11 @@ export async function POST(request: Request) {
     const frontBlob = dataUrlToBlob(frontDataUrl);
     const normalizedImages = imageList.length > 0 ? imageList : [frontDataUrl];
 
-    const engineQueue: RemoteEngine[] =
-      engine === "sf3d" ? ["sf3d", "hi3dgen"] : [engine, "sf3d"];
+    const fallbackEngine: RemoteEngine =
+      engine === "trellis_mv" ? "hi3dgen" : "trellis_mv";
+    const engineQueue: RemoteEngine[] = [engine, fallbackEngine];
 
-    let lastError: unknown = null;
+    let primaryError: unknown = null;
     for (const candidateEngine of engineQueue) {
       for (const tok of tokenAttempts) {
         try {
@@ -365,7 +353,9 @@ export async function POST(request: Request) {
             recommendedParams: geminiMeta.recommendedParams,
           });
         } catch (err) {
-          lastError = err;
+          if (candidateEngine === engine && !primaryError) {
+            primaryError = err;
+          }
           const msg = err instanceof Error ? err.message : String(err || "");
           if (!isQuotaOrBusyError(msg) && candidateEngine === engine) {
             break;
@@ -374,7 +364,7 @@ export async function POST(request: Request) {
       }
     }
 
-    throw lastError ?? new Error("No se pudo conectar con el servidor 3D gratuito.");
+    throw primaryError ?? new Error("No se pudo conectar con el servidor 3D gratuito.");
   } catch (err) {
     const raw = err instanceof Error ? err.message : String(err || "");
     return NextResponse.json(
