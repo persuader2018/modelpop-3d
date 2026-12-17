@@ -50,6 +50,7 @@ export function ExportSheet({
   const [copiedPreset, setCopiedPreset] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [whatsappUrl, setWhatsappUrl] = useState<string | null>(null);
 
   if (!open || !sculptureGeometry || !mergedGeometry || !stats) return null;
 
@@ -59,6 +60,7 @@ export function ExportSheet({
     if (!sculptureGeometry) return;
     setBusyAction("3mf");
     setFeedback(null);
+    setWhatsappUrl(null);
     try {
       const { blob, filename } = await build3MFBlob(
         sculptureGeometry,
@@ -77,7 +79,7 @@ export function ExportSheet({
   }
 
   async function handleShareToPc() {
-    if (!sculptureGeometry) return;
+    if (!sculptureGeometry || !stats) return;
     setBusyAction("share");
     setFeedback(null);
     try {
@@ -88,27 +90,29 @@ export function ExportSheet({
         project.name,
         exportOpts
       );
-      const file = new File([blob], filename, {
-        type: "application/octet-stream",
-      });
+      triggerBlobDownload(blob, filename);
 
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        await navigator.share({
-          title: `${project.name} — ModelPop 3D`,
-          text: "Modelo 3D (.3mf) listo para abrir en Bambu Studio e imprimir en Bambu Lab.",
-          files: [file],
-        });
-        setFeedback(
-          "Enviado. Abre el archivo desde tu PC en Bambu Studio para laminarlo y mandarlo a tu Bambu Lab."
-        );
-      } else {
-        triggerBlobDownload(blob, filename);
-        setFeedback(
-          "Descargado el .3mf listo para abrir directamente en Bambu Studio desde tu ordenador."
-        );
-      }
+      const message = [
+        `Te comparto mi modelo 3D "${project.name}" (${stats.widthMm} × ${stats.depthMm} × ${stats.heightMm} mm) para Bambu Lab.`,
+        `Archivo descargado: ${filename}`,
+        "Adjunto el archivo .3mf para abrirlo en Bambu Studio e imprimir.",
+      ].join("\n");
+      const waUrl = `https://wa.me/?text=${encodeURIComponent(message)}`;
+      setWhatsappUrl(waUrl);
+
+      const link = document.createElement("a");
+      link.href = waUrl;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+
+      setFeedback(
+        `Archivo "${filename}" descargado y WhatsApp abierto. Solo adjunta el archivo recién descargado de tus Descargas y envíalo.`
+      );
     } catch {
-      setFeedback("Compartir cancelado o no disponible en este dispositivo.");
+      setFeedback("Se descargó el .3mf. Pulsa el botón de WhatsApp abajo para abrir el chat.");
     } finally {
       setBusyAction(null);
     }
@@ -237,7 +241,9 @@ export function ExportSheet({
             className="tactile-btn-sm flex w-full items-center justify-center gap-2 rounded-xl bg-[#FDFBF7] py-3 text-xs font-bold text-[#18181B]"
           >
             <Share2 className="h-4 w-4 text-[#00AE42]" />
-            Enviar archivo a tu PC (WhatsApp, Drive, correo...)
+            {busyAction === "share"
+              ? "Preparando .3mf y WhatsApp..."
+              : "Descargar .3mf y abrir WhatsApp"}
           </button>
 
           <p className="rounded-xl border border-[#18181B]/20 bg-[#FDFBF7] px-3 py-2 text-[11px] leading-snug text-zinc-600">
@@ -351,8 +357,19 @@ export function ExportSheet({
         </div>
 
         {feedback && (
-          <div className="mt-4 rounded-xl border-2 border-[#18181B] bg-[#FDFBF7] p-3 text-xs font-medium text-[#18181B]">
-            {feedback}
+          <div className="mt-4 space-y-2 rounded-xl border-2 border-[#18181B] bg-[#FDFBF7] p-3 text-xs font-medium text-[#18181B]">
+            <p>{feedback}</p>
+            {whatsappUrl && (
+              <a
+                href={whatsappUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="tactile-btn-sm inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#00AE42] py-2 text-xs font-bold text-white"
+              >
+                <Share2 className="h-3.5 w-3.5" />
+                Abrir WhatsApp ahora
+              </a>
+            )}
           </div>
         )}
       </div>
