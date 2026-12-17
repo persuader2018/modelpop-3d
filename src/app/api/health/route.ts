@@ -36,8 +36,16 @@ export async function GET() {
     hfTokenConfigured,
     hfTokenValid,
     hfPlan,
-    defaultEngine: "hi3dgen",
+    defaultEngine: "hunyuan21",
     engines: {
+      hunyuan21: {
+        available: true,
+        note: hfTokenValid ? `HF ${hfPlan}` : "Gratis",
+      },
+      triposg: {
+        available: true,
+        note: hfTokenValid ? `HF ${hfPlan}` : "Gratis",
+      },
       hi3dgen: {
         available: true,
         note: hfTokenValid ? `HF ${hfPlan}` : "Gratis",

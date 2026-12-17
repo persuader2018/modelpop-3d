@@ -125,7 +125,7 @@ export function ScanStudio() {
 
   const category: ScanCategory = DEFAULT_CATEGORY;
   const [projectName, setProjectName] = useState("Mi modelo 3D");
-  const [selectedEngine, setSelectedEngine] = useState<Pro3DProvider>("hi3dgen");
+  const [selectedEngine, setSelectedEngine] = useState<Pro3DProvider>("hunyuan21");
   const [cleanWithGemini, setCleanWithGemini] = useState(true);
   const [geminiAvailable, setGeminiAvailable] = useState(true);
   const [hfTokenConfigured, setHfTokenConfigured] = useState(false);

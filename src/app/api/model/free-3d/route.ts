@@ -22,6 +22,8 @@ interface Free3DRequestBody {
 type RemoteEngine = Exclude<Pro3DProvider, "local_gemini">;
 
 const ENGINE_NAMES: Record<Pro3DProvider, string> = {
+  hunyuan21: "Hunyuan3D-2.1 (Tencent)",
+  triposg: "TripoSG (Tripo AI)",
   hi3dgen: "Hi3DGen",
   hunyuan_mv: "Hunyuan3D-2 Multivista",
   trellis2: "TRELLIS.2",
@@ -141,7 +143,41 @@ async function runGradioEngine(
   let modelUrl = "";
   let summaryText = "";
 
-  if (targetEngine === "hi3dgen") {
+  if (targetEngine === "hunyuan21") {
+    const client = await Client.connect("tencent/Hunyuan3D-2.1", connectOpts);
+    const res = (await client.predict("/shape_generation", {
+      image: handle_file(frontBlob),
+      mv_image_front: null,
+      mv_image_back: null,
+      mv_image_left: null,
+      mv_image_right: null,
+      steps: 20,
+      guidance_scale: 5,
+      seed: 1234,
+      octree_resolution: 256,
+      check_box_rembg: true,
+      num_chunks: 8000,
+      randomize_seed: false,
+    })) as { data: unknown[] };
+    modelUrl = findGlbUrl(res.data);
+    summaryText = "Modelo 3D sólido de alta calidad generado gratis con Hunyuan3D-2.1.";
+  } else if (targetEngine === "triposg") {
+    const client = await Client.connect("VAST-AI/TripoSG", connectOpts);
+    await client.predict("/start_session", {});
+    const seg = (await client.predict("/run_segmentation", {
+      image: handle_file(frontBlob),
+    })) as { data: unknown[] };
+    const res = (await client.predict("/image_to_3d", {
+      image: seg.data[0],
+      seed: 0,
+      num_inference_steps: 28,
+      guidance_scale: 7,
+      simplify: true,
+      target_face_num: 50000,
+    })) as { data: unknown[] };
+    modelUrl = findGlbUrl(res.data);
+    summaryText = "Modelo 3D de geometría nítida generado gratis con TripoSG.";
+  } else if (targetEngine === "hi3dgen") {
     const client = await Client.connect("Stable-X/Hi3DGen", connectOpts);
     const pre = (await client.predict("/preprocess_image", {
       image: handle_file(frontBlob),
@@ -259,6 +295,8 @@ async function runGradioEngine(
 
 /**
  * Unified free-only 3D reconstruction endpoint supporting:
+ * - hunyuan21 (tencent/Hunyuan3D-2.1, 1 photo, Meshy-like solid geometry)
+ * - triposg (VAST-AI/TripoSG, 1 photo, sharp print-ready geometry)
  * - hi3dgen (Stable-X/Hi3DGen, 1 photo, optimized steps)
  * - hunyuan_mv (tencent/Hunyuan3D-2mv, 1-4 views)
  * - trellis2 (microsoft/TRELLIS.2, 1 photo)
@@ -266,12 +304,12 @@ async function runGradioEngine(
  * - local_gemini (instant Gemini + local isolated mesh, unlimited)
  */
 export async function POST(request: Request) {
-  let engine: Pro3DProvider = "hi3dgen";
+  let engine: Pro3DProvider = "hunyuan21";
   let hasAnyToken = false;
 
   try {
     const body = (await request.json()) as Free3DRequestBody;
-    engine = body.engine || "hi3dgen";
+    engine = body.engine || "hunyuan21";
     const category: ScanCategory =
       body.category && body.category in CATEGORY_LABELS ? body.category : "object";
     const name = (body.name || "Mi Escaneo 3D").slice(0, 80);
@@ -325,7 +363,7 @@ export async function POST(request: Request) {
     const normalizedImages = imageList.length > 0 ? imageList : [frontDataUrl];
 
     const fallbackEngine: RemoteEngine =
-      engine === "trellis_mv" ? "hi3dgen" : "trellis_mv";
+      engine === "hi3dgen" ? "triposg" : "hi3dgen";
     const engineQueue: RemoteEngine[] = [engine, fallbackEngine];
 
     let primaryError: unknown = null;

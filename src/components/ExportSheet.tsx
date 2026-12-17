@@ -3,14 +3,20 @@
 import { useState } from "react";
 import * as THREE from "three";
 import {
+  Check,
   CheckCircle2,
+  Copy,
   Download,
   FileText,
+  Layers,
   Printer,
   Share2,
+  Sliders,
   X,
 } from "lucide-react";
 import {
+  BAMBU_A1_MINI_PRESET_TEXT,
+  BAMBU_A1_MINI_QUALITY_PRESET,
   build3MFBlob,
   exportToOBJ,
   exportToSTL,
@@ -40,10 +46,14 @@ export function ExportSheet({
   stats,
 }: ExportSheetProps) {
   const [pdfMode, setPdfMode] = useState<PdfMode>("marketing");
+  const [flattenBase, setFlattenBase] = useState(true);
+  const [copiedPreset, setCopiedPreset] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
 
   if (!open || !sculptureGeometry || !mergedGeometry || !stats) return null;
+
+  const exportOpts = { flattenBaseMm: flattenBase ? 1.5 : 0 };
 
   async function handleDownload3MF() {
     if (!sculptureGeometry) return;
@@ -54,18 +64,19 @@ export function ExportSheet({
         sculptureGeometry,
         plinthGeometry,
         project.editorParams,
-        project.name
+        project.name,
+        exportOpts
       );
       triggerBlobDownload(blob, filename);
       setFeedback(
-        "Archivo .3mf descargado. Ábrelo en Bambu Studio o envíalo desde tu móvil a Bambu Handy."
+        "Archivo .3mf soldado y apoyado en cama Z=0 descargado. Ábrelo en Bambu Studio para laminar e imprimir."
       );
     } finally {
       setBusyAction(null);
     }
   }
 
-  async function handleShareBambu() {
+  async function handleShareToPc() {
     if (!sculptureGeometry) return;
     setBusyAction("share");
     setFeedback(null);
@@ -74,29 +85,42 @@ export function ExportSheet({
         sculptureGeometry,
         plinthGeometry,
         project.editorParams,
-        project.name
+        project.name,
+        exportOpts
       );
       const file = new File([blob], filename, {
-        type: "application/vnd.ms-package.3dmanufacturing-3dmodel+xml",
+        type: "application/octet-stream",
       });
 
       if (navigator.canShare && navigator.canShare({ files: [file] })) {
         await navigator.share({
           title: `${project.name} — ModelPop 3D`,
-          text: "Modelo 3D preparado para Bambu Studio / Bambu Handy",
+          text: "Modelo 3D (.3mf) listo para abrir en Bambu Studio e imprimir en Bambu Lab.",
           files: [file],
         });
-        setFeedback("Compartido correctamente. Elige Bambu Handy o tu app de destino.");
+        setFeedback(
+          "Enviado. Abre el archivo desde tu PC en Bambu Studio para laminarlo y mandarlo a tu Bambu Lab."
+        );
       } else {
         triggerBlobDownload(blob, filename);
         setFeedback(
-          "Tu navegador de ordenador no usa menú Compartir directo: hemos descargado el .3mf para que lo abras con doble clic en Bambu Studio."
+          "Descargado el .3mf listo para abrir directamente en Bambu Studio desde tu ordenador."
         );
       }
     } catch {
       setFeedback("Compartir cancelado o no disponible en este dispositivo.");
     } finally {
       setBusyAction(null);
+    }
+  }
+
+  async function handleCopyPreset() {
+    try {
+      await navigator.clipboard.writeText(BAMBU_A1_MINI_PRESET_TEXT);
+      setCopiedPreset(true);
+      setTimeout(() => setCopiedPreset(false), 1800);
+    } catch {
+      setFeedback("No se pudo copiar automáticamente; revisa los ajustes arriba.");
     }
   }
 
@@ -166,8 +190,34 @@ export function ExportSheet({
           </p>
         </div>
 
+        {/* Flatten Base Toggle */}
+        <button
+          type="button"
+          onClick={() => setFlattenBase((v) => !v)}
+          className="mt-3 flex w-full items-center justify-between gap-2 rounded-xl border-2 border-[#18181B] bg-[#FDFBF7] px-3 py-2.5 text-left"
+        >
+          <div className="flex items-center gap-2">
+            <Layers className="h-4 w-4 shrink-0 text-[#00AE42]" />
+            <div>
+              <p className="text-xs font-bold leading-tight">
+                Aplanar base (1,5 mm) y soldar malla
+              </p>
+              <p className="text-[10px] text-zinc-600">
+                Evita capas vacías y regiones flotantes en Bambu Studio
+              </p>
+            </div>
+          </div>
+          <span
+            className={`shrink-0 rounded-full border-2 border-[#18181B] px-2.5 py-0.5 text-[10px] font-bold ${
+              flattenBase ? "bg-[#00AE42] text-white" : "bg-white text-zinc-600"
+            }`}
+          >
+            {flattenBase ? "Activado" : "Apagado"}
+          </span>
+        </button>
+
         {/* Bambu Lab 3MF Primary */}
-        <div className="mt-4 space-y-2.5">
+        <div className="mt-3 space-y-2.5">
           <button
             type="button"
             onClick={handleDownload3MF}
@@ -176,24 +226,31 @@ export function ExportSheet({
           >
             <Printer className="h-4 w-4" />
             {busyAction === "3mf"
-              ? "Generando .3mf..."
+              ? "Generando .3mf reparado..."
               : "Descargar .3mf para Bambu Studio"}
           </button>
 
           <button
             type="button"
-            onClick={handleShareBambu}
+            onClick={handleShareToPc}
             disabled={busyAction !== null}
             className="tactile-btn-sm flex w-full items-center justify-center gap-2 rounded-xl bg-[#FDFBF7] py-3 text-xs font-bold text-[#18181B]"
           >
             <Share2 className="h-4 w-4 text-[#00AE42]" />
-            Enviar / Abrir en Bambu Handy (móvil)
+            Enviar archivo a tu PC (WhatsApp, Drive, correo...)
           </button>
+
+          <p className="rounded-xl border border-[#18181B]/20 bg-[#FDFBF7] px-3 py-2 text-[11px] leading-snug text-zinc-600">
+            <strong>Nota móvil:</strong> <em>Bambu Handy</em> no lamina archivos{" "}
+            <code>.3mf</code> o <code>.stl</code> sin laminar. Envía el{" "}
+            <code>.3mf</code> a tu ordenador y ábrelo en <strong>Bambu Studio</strong>{" "}
+            para enviarlo por Wi-Fi a tu A1 mini.
+          </p>
 
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
-              onClick={() => exportToSTL(mergedGeometry, project.name)}
+              onClick={() => exportToSTL(mergedGeometry, project.name, exportOpts)}
               className="tactile-btn-sm flex items-center justify-center gap-1.5 rounded-xl bg-[#FDFBF7] py-2.5 text-xs font-bold"
             >
               <Download className="h-3.5 w-3.5" />
@@ -201,7 +258,7 @@ export function ExportSheet({
             </button>
             <button
               type="button"
-              onClick={() => exportToOBJ(mergedGeometry, project.name)}
+              onClick={() => exportToOBJ(mergedGeometry, project.name, exportOpts)}
               className="tactile-btn-sm flex items-center justify-center gap-1.5 rounded-xl bg-[#FDFBF7] py-2.5 text-xs font-bold"
             >
               <Download className="h-3.5 w-3.5" />
@@ -210,8 +267,47 @@ export function ExportSheet({
           </div>
         </div>
 
+        {/* Bambu Studio A1 mini Recommended Quality Settings */}
+        <div className="tactile-card mt-4 rounded-2xl p-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <Sliders className="h-4 w-4 text-[#00AE42]" />
+              <h3 className="font-[family-name:var(--font-space-grotesk)] text-xs font-bold uppercase tracking-wide">
+                Ajustes Bambu Studio (A1 mini · Máxima calidad)
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={handleCopyPreset}
+              className="flex items-center gap-1 rounded-lg border border-[#18181B] bg-[#F3F0E8] px-2 py-1 text-[10px] font-bold"
+            >
+              {copiedPreset ? (
+                <>
+                  <Check className="h-3 w-3 text-[#00AE42]" /> Copiado
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3 w-3" /> Copiar
+                </>
+              )}
+            </button>
+          </div>
+
+          <ul className="mt-2.5 space-y-1.5 text-[11px] leading-snug">
+            {BAMBU_A1_MINI_QUALITY_PRESET.map((item) => (
+              <li
+                key={item.label}
+                className="flex flex-col rounded-lg bg-[#F3F0E8] px-2.5 py-1.5"
+              >
+                <span className="font-bold text-[#18181B]">{item.label}</span>
+                <span className="text-zinc-700">{item.value}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+
         {/* Dual-mode PDF section */}
-        <div className="tactile-card mt-5 rounded-2xl p-4">
+        <div className="tactile-card mt-4 rounded-2xl p-4">
           <div className="flex items-center gap-2">
             <FileText className="h-4 w-4 text-[#FF551A]" />
             <h3 className="font-[family-name:var(--font-space-grotesk)] text-sm font-bold">

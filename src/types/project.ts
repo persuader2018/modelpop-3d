@@ -3,6 +3,8 @@ export type ScanCategory = "face" | "body" | "body_part" | "object";
 export type ViewSlotKey = "front" | "left" | "right" | "back";
 
 export type Pro3DProvider =
+  | "hunyuan21"
+  | "triposg"
   | "hi3dgen"
   | "hunyuan_mv"
   | "trellis2"
@@ -22,6 +24,24 @@ export interface EngineOptionMeta {
 }
 
 export const ENGINE_OPTIONS: EngineOptionMeta[] = [
+  {
+    id: "hunyuan21",
+    name: "Hunyuan3D-2.1 (Tencent)",
+    badge: "Gratis · Estilo Meshy · 1 foto",
+    description: "Volumen muy limpio y sólido con 1 sola foto (~20 s)",
+    captureLayout: "single",
+    minPhotos: 1,
+    maxPhotos: 1,
+  },
+  {
+    id: "triposg",
+    name: "TripoSG (Tripo AI)",
+    badge: "Gratis · Alta nitidez · 1 foto",
+    description: "Geometría de alta definición ideal para imprimir en 3D (~20 s)",
+    captureLayout: "single",
+    minPhotos: 1,
+    maxPhotos: 1,
+  },
   {
     id: "hi3dgen",
     name: "Hi3DGen",
